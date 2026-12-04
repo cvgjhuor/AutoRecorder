@@ -452,7 +452,7 @@ class AudioCapturePipeline(
         private const val HARDWARE_PROBE_INTERVAL_MS = 3_000L
         private const val CONFLICT_SETTLE_DELAY_MS = 1_500L
         private const val STOP_JOIN_TIMEOUT_MS = 1_500L
-        private const val ZERO_SILENCE_ALERT_SECONDS = 10L
+        private const val ZERO_SILENCE_ALERT_SECONDS = 3L
         private const val ZERO_STREAM_SELF_HEAL_COOLDOWN_MS = 30_000L
     }
 }

@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.autorecorder.app.R
 import com.autorecorder.app.audio.PipelineState
 import com.autorecorder.app.ui.MainActivity
 
@@ -85,7 +86,7 @@ object NotificationHelper {
         }
 
         return NotificationCompat.Builder(context, CHANNEL_RECORDING_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_note_status)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(openAppIntent)
@@ -120,7 +121,7 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_RECOVERY_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_note_status)
             .setContentTitle("语音笔记待恢复")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
