@@ -17,6 +17,10 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -84,6 +88,7 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.android.vad.silero)
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"))
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">语音笔记</string>
-    <string name="quick_tile_label">自动语音笔记</string>
+    <string name="quick_tile_label">语音笔记</string>
 </resources>

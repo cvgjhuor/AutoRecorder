@@ -22,6 +22,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -34,6 +35,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.autorecorder.app.asr.AsrBatchStatus
+import com.autorecorder.app.asr.AsrModelPreset
+import com.autorecorder.app.asr.AsrModelState
 import com.autorecorder.app.audio.SampleRateProfile
 import com.autorecorder.app.audio.SensitivityPreset
 import com.autorecorder.app.data.prefs.AppSettings
@@ -46,6 +50,9 @@ fun SettingsScreen(
     settings: AppSettings,
     usedStorageBytes: Long,
     healthStatus: KeepAliveHealthStatus,
+    asrModelState: AsrModelState,
+    asrBatchStatus: AsrBatchStatus,
+    pendingAsrCount: Int,
     onRequestPermissions: () -> Unit,
     onSampleRateChanged: (SampleRateProfile) -> Unit,
     onSensitivityChanged: (SensitivityPreset) -> Unit,
@@ -53,6 +60,11 @@ fun SettingsScreen(
     onMaxSegmentMinutesChanged: (Int) -> Unit,
     onPauseOnSpeakerChanged: (Boolean) -> Unit,
     onStorageQuotaChanged: (maxStorageMb: Int, maxRetentionDays: Int) -> Unit,
+    onAutoAsrChargingChanged: (Boolean) -> Unit,
+    onAsrPresetChanged: (AsrModelPreset) -> Unit,
+    onDownloadAsrModel: (AsrModelPreset) -> Unit,
+    onDeleteAsrModel: () -> Unit,
+    onRunAsrBatchNow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -85,7 +97,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 if (healthStatus.vendor == RomVendor.SAMSUNG) {
                     Text(
-                        text = "检测到三星 One UI 设备，建议完成以下 3 项防杀设置：",
+                        text = "检测到三星 One UI 设备，建议完成以下 3 项后台运行设置：",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -115,7 +127,7 @@ fun SettingsScreen(
         }
 
         item {
-            SectionCard(title = "采样与人声检测") {
+            SectionCard(title = "音频与分段设置") {
                 Text("采样率与编码档位", style = MaterialTheme.typography.labelLarge)
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -132,7 +144,7 @@ fun SettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("人声触发灵敏度", style = MaterialTheme.typography.labelLarge)
+                Text("拾音灵敏度", style = MaterialTheme.typography.labelLarge)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SensitivityChip(
@@ -183,19 +195,19 @@ fun SettingsScreen(
         }
 
         item {
-            SectionCard(title = "主力机冲突与高级行为") {
+            SectionCard(title = "音频冲突处理") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "外放媒体时自动暂停记录",
+                            text = "外放媒体时暂停录入",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "默认关闭。关闭时外放视频声音会被一同录入，可避免遗漏周围说话声；戴耳机听歌始终正常记录。",
+                            text = "默认关闭。开启后，手机扬声器播放音视频期间会暂停录入；戴耳机时始终正常。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -253,6 +265,131 @@ fun SettingsScreen(
                             onClick = { onStorageQuotaChanged(settings.maxStorageMb, days) },
                             label = { Text(label) }
                         )
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard(title = "离线语音转文字与搜索（外置模型）") {
+                Text(
+                    text = "模型保存在独立外置目录，平时完全离线且不占常驻内存；识别在独立子进程按需运行，用完立即释放。仅点击下载按钮时联网获取官方模型。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("充电时自动转为文字", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "已安装模型时，仅插电空闲期自动批处理未转写音频",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.autoAsrWhileCharging,
+                        onCheckedChange = onAutoAsrChargingChanged
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("识别模型选择", style = MaterialTheme.typography.labelLarge)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AsrModelPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = settings.asrModelPreset == preset,
+                            onClick = { onAsrPresetChanged(preset) },
+                            label = { Text("${preset.displayName} (${preset.approxSizeLabel})") }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                when (asrModelState) {
+                    is AsrModelState.Downloading -> {
+                        val dlMb = asrModelState.downloadedBytes / (1024.0 * 1024.0)
+                        val totalMb = asrModelState.totalBytes / (1024.0 * 1024.0)
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "正在下载 %s：%.1f / %.1f MB",
+                                asrModelState.fileLabel,
+                                dlMb,
+                                totalMb
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { asrModelState.progressFraction },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    is AsrModelState.Ready -> {
+                        val sizeMb = asrModelState.sizeBytes / (1024.0 * 1024.0)
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "当前模型已就绪：%s（%.1f MB）",
+                                asrModelState.presetLabel,
+                                sizeMb
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF2E7D32),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onRunAsrBatchNow,
+                                enabled = !asrBatchStatus.isRunning && pendingAsrCount > 0
+                            ) {
+                                Text(
+                                    if (asrBatchStatus.isRunning) {
+                                        asrBatchStatus.note ?: "正在转写..."
+                                    } else if (pendingAsrCount > 0) {
+                                        "立即转写待处理 ($pendingAsrCount 条)"
+                                    } else {
+                                        "全部片段已转写"
+                                    }
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onDeleteAsrModel,
+                                enabled = !asrBatchStatus.isRunning
+                            ) {
+                                Text("删除模型释放空间")
+                            }
+                        }
+                    }
+                    is AsrModelState.Error -> {
+                        Text(
+                            text = asrModelState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(onClick = { onDownloadAsrModel(settings.asrModelPreset) }) {
+                            Text("重试下载 (${settings.asrModelPreset.approxSizeLabel})")
+                        }
+                    }
+                    AsrModelState.NotInstalled -> {
+                        Text(
+                            text = "尚未安装离线模型（或可手动将 model.int8.onnx 与 tokens.txt 放入 Android/data/com.autorecorder.app/files/asr_model/）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(onClick = { onDownloadAsrModel(settings.asrModelPreset) }) {
+                            Text("下载离线模型 (${settings.asrModelPreset.approxSizeLabel})")
+                        }
                     }
                 }
             }

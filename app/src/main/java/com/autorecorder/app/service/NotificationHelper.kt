@@ -29,10 +29,10 @@ object NotificationHelper {
 
         val statusChannel = NotificationChannel(
             CHANNEL_RECORDING_ID,
-            "语音笔记运行状态",
+            "语音笔记状态",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "后台自动语音记录的运行状态常驻通知（静音无震动）"
+            description = "语音笔记后台运行状态常驻通知（静音无震动）"
             setShowBadge(false)
         }
 
@@ -154,18 +154,18 @@ object NotificationHelper {
     }
 
     private fun formatStatusText(uiState: ServiceUiState): Pair<String, String> {
-        val prefix = if (uiState.isLowBatterySurvival) "低电量省电模式 · " else ""
+        val prefix = if (uiState.isLowBatterySurvival) "省电模式 · " else ""
         return when {
             uiState.isSystemMicMutedSuspected ->
-                "暂未检测到麦克风信号" to "服务待命中，恢复信号后自动继续"
+                "输入设备暂不可用" to "麦克风恢复后将自动继续"
             uiState.isSpeakerPaused ->
-                "外放媒体避让中" to "检测到扬声器播放媒体，暂停记录"
+                "媒体外放暂停中" to "外放结束后自动恢复"
             uiState.isClientSilenced || uiState.pipelineState == PipelineState.WAITING_FOR_MIC ->
-                "通话/其他应用使用中" to "结束后约 1.5 秒自动恢复"
+                "音频通道占用中" to "通话或其他应用结束后恢复"
             uiState.pipelineState == PipelineState.L2_RECORDING ->
-                "${prefix}正在记录语音笔记 (L2)" to "实时流式保存中"
+                "${prefix}正在保存语音笔记" to "片段写入中"
             else ->
-                "${prefix}语音笔记待命中" to "低功耗检测中，检测到说话声自动记录"
+                "${prefix}语音笔记运行中" to "点击查看时间轴或管理笔记"
         }
     }
 }

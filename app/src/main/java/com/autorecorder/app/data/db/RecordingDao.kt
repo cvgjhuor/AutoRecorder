@@ -41,4 +41,19 @@ interface RecordingDao {
 
     @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM recordings")
     suspend fun getTotalSizeBytes(): Long
+
+    @Query("UPDATE recordings SET asrStatus = :asrStatus, transcript = :transcript WHERE id = :id")
+    suspend fun updateAsrState(id: Long, asrStatus: Int, transcript: String?)
+
+    @Query("UPDATE recordings SET asrStatus = :asrStatus WHERE id = :id")
+    suspend fun updateAsrStatusOnly(id: Long, asrStatus: Int)
+
+    @Query("UPDATE recordings SET asrStatus = 0 WHERE asrStatus = 1")
+    suspend fun resetStuckAsrStatus()
+
+    @Query("SELECT * FROM recordings WHERE asrStatus IN (0, 3) ORDER BY startTimeMs DESC LIMIT :limit")
+    suspend fun getPendingAsrDesc(limit: Int = 40): List<RecordingEntity>
+
+    @Query("SELECT COUNT(*) FROM recordings WHERE asrStatus IN (0, 3)")
+    fun observePendingAsrCount(): Flow<Int>
 }

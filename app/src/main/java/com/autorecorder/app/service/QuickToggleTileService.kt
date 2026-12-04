@@ -29,7 +29,7 @@ class QuickToggleTileService : TileService() {
             qsTile?.apply {
                 state = Tile.STATE_INACTIVE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    subtitle = "已停止"
+                    subtitle = "未开启"
                 }
                 updateTile()
             }
@@ -62,11 +62,10 @@ class QuickToggleTileService : TileService() {
         tile.state = if (uiState.isServiceRunning) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = when {
-                !uiState.isServiceRunning -> "已停止"
-                uiState.isClientSilenced -> "避让中"
-                uiState.pipelineState == PipelineState.L2_RECORDING -> "记录中 (L2)"
-                uiState.pipelineState == PipelineState.L1_VAD_VERIFY -> "识别中 (L1)"
-                else -> "待命中 (L0)"
+                !uiState.isServiceRunning -> "未开启"
+                uiState.isClientSilenced -> "已暂停"
+                uiState.pipelineState == PipelineState.L2_RECORDING -> "保存中"
+                else -> "运行中"
             }
         }
         tile.updateTile()

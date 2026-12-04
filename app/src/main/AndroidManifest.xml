@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".AutoRecorderApp"
@@ -37,6 +38,12 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".asr.AsrInferenceService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":asr" />
 
         <service
             android:name=".service.QuickToggleTileService"

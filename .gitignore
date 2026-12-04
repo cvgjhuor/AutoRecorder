@@ -2,6 +2,7 @@
 *.apk
 *.ap_
 *.aab
+*.aar
 *.zip
 
 # Files for the ART/Dalvik VM

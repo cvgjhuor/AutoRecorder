@@ -20,6 +20,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,6 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.autorecorder.app.asr.AsrCoordinator
+import com.autorecorder.app.asr.AsrModelManager
+import com.autorecorder.app.asr.AsrModelState
+import com.autorecorder.app.asr.SingleAsrOutcome
 import com.autorecorder.app.data.db.AppDatabase
 import com.autorecorder.app.data.db.RecordingEntity
 import com.autorecorder.app.data.prefs.AppSettings
@@ -69,7 +74,14 @@ class MainActivity : ComponentActivity() {
             val serviceState by ServiceStateBus.state.collectAsState()
             val settings by settingsRepo.settingsFlow.collectAsState(initial = AppSettings())
             val recordings by recordingDao.observeAllDesc().collectAsState(initial = emptyList())
+            val asrModelState by AsrModelManager.state.collectAsState()
+            val asrBatchStatus by AsrCoordinator.batchStatus.collectAsState()
+            val pendingAsrCount by recordingDao.observePendingAsrCount().collectAsState(initial = 0)
             val currentHealth = healthState ?: RomKeepAliveHelper.inspectHealth(this)
+
+            LaunchedEffect(settings.asrModelPreset) {
+                AsrModelManager.refreshState(this@MainActivity, settings.asrModelPreset)
+            }
 
             val playerController = remember { AudioPlayerController(this) }
             val playbackState by playerController.playbackState.collectAsState()
@@ -103,6 +115,7 @@ class MainActivity : ComponentActivity() {
                                 selected = selectedTab == 1,
                                 onClick = {
                                     healthState = RomKeepAliveHelper.inspectHealth(this@MainActivity)
+                                    AsrModelManager.refreshState(this@MainActivity, settings.asrModelPreset)
                                     selectedTab = 1
                                 },
                                 icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
@@ -168,6 +181,20 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
+                            onTranscribe = { item ->
+                                scope.launch {
+                                    when (val res = AsrCoordinator.transcribeSingle(this@MainActivity, item.id)) {
+                                        is SingleAsrOutcome.Success ->
+                                            showMessage(
+                                                if (res.transcript.isBlank()) "未识别出文字内容" else "已完成离线转写"
+                                            )
+                                        SingleAsrOutcome.ModelMissing ->
+                                            showMessage("请先到「设置 -> 离线语音转文字」下载离线模型")
+                                        is SingleAsrOutcome.Failed ->
+                                            showMessage("转写失败：${res.reason}")
+                                    }
+                                }
+                            },
                             onPlayPause = { item ->
                                 playerController.togglePlay(
                                     recordingId = item.id,
@@ -206,6 +233,9 @@ class MainActivity : ComponentActivity() {
                             settings = settings,
                             usedStorageBytes = totalBytes,
                             healthStatus = currentHealth,
+                            asrModelState = asrModelState,
+                            asrBatchStatus = asrBatchStatus,
+                            pendingAsrCount = pendingAsrCount,
                             onRequestPermissions = ::requestRequiredPermissions,
                             onSampleRateChanged = { profile ->
                                 scope.launch { settingsRepo.setSampleRateProfile(profile) }
@@ -224,6 +254,44 @@ class MainActivity : ComponentActivity() {
                             },
                             onStorageQuotaChanged = { maxMb, maxDays ->
                                 scope.launch { settingsRepo.setStorageQuota(maxMb, maxDays) }
+                            },
+                            onAutoAsrChargingChanged = { enabled ->
+                                scope.launch { settingsRepo.setAutoAsrWhileCharging(enabled) }
+                            },
+                            onAsrPresetChanged = { preset ->
+                                scope.launch {
+                                    settingsRepo.setAsrModelPreset(preset)
+                                    AsrModelManager.refreshState(this@MainActivity, preset)
+                                }
+                            },
+                            onDownloadAsrModel = { preset ->
+                                scope.launch {
+                                    val result = AsrModelManager.downloadModel(
+                                        context = this@MainActivity,
+                                        preset = preset,
+                                        preferMirror = true
+                                    )
+                                    if (result is AsrModelState.Ready) {
+                                        showMessage("模型安装成功：${result.presetLabel}")
+                                    } else if (result is AsrModelState.Error) {
+                                        showMessage(result.message)
+                                    }
+                                }
+                            },
+                            onDeleteAsrModel = {
+                                scope.launch {
+                                    AsrModelManager.deleteAllModels(this@MainActivity)
+                                    showMessage("已清理离线识别模型目录")
+                                }
+                            },
+                            onRunAsrBatchNow = {
+                                scope.launch {
+                                    val doneCount = AsrCoordinator.transcribePendingBatch(
+                                        this@MainActivity,
+                                        requireCharging = false
+                                    )
+                                    showMessage("本次离线转写完成 $doneCount 条语音笔记")
+                                }
                             },
                             modifier = Modifier.padding(innerPadding)
                         )

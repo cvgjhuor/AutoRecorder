@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.autorecorder.app.asr.AsrModelPreset
 import com.autorecorder.app.audio.AudioPipelineConfig
 import com.autorecorder.app.audio.SampleRateProfile
 import com.autorecorder.app.audio.SensitivityPreset
@@ -28,7 +29,9 @@ data class AppSettings(
     val maxSegmentMinutes: Int = 10,
     val pauseOnSpeakerPlayback: Boolean = false,
     val maxStorageMb: Int = 2048,      // 0 = unlimited
-    val maxRetentionDays: Int = 30     // 0 = unlimited
+    val maxRetentionDays: Int = 30,    // 0 = unlimited
+    val autoAsrWhileCharging: Boolean = true,
+    val asrModelPreset: AsrModelPreset = AsrModelPreset.SENSE_VOICE_INT8
 ) {
     companion object {
         const val UNLIMITED = 0
@@ -46,6 +49,7 @@ class SettingsRepository private constructor(private val appContext: Context) {
     val settingsFlow: Flow<AppSettings> = appContext.settingsDataStore.data.map { prefs ->
         val profileName = prefs[KEY_SAMPLE_RATE_PROFILE] ?: SampleRateProfile.STANDARD_16K.name
         val sensitivityName = prefs[KEY_SENSITIVITY] ?: SensitivityPreset.MEDIUM.name
+        val asrPresetName = prefs[KEY_ASR_MODEL_PRESET] ?: AsrModelPreset.SENSE_VOICE_INT8.name
         AppSettings(
             isRecordingEnabled = prefs[KEY_RECORDING_ENABLED] ?: false,
             sampleRateProfile = runCatching { SampleRateProfile.valueOf(profileName) }
@@ -56,7 +60,10 @@ class SettingsRepository private constructor(private val appContext: Context) {
             maxSegmentMinutes = (prefs[KEY_MAX_SEGMENT_MINUTES] ?: 10).coerceIn(5, 30),
             pauseOnSpeakerPlayback = prefs[KEY_PAUSE_ON_SPEAKER] ?: false,
             maxStorageMb = (prefs[KEY_MAX_STORAGE_MB] ?: 2048).coerceAtLeast(0),
-            maxRetentionDays = (prefs[KEY_MAX_RETENTION_DAYS] ?: 30).coerceAtLeast(0)
+            maxRetentionDays = (prefs[KEY_MAX_RETENTION_DAYS] ?: 30).coerceAtLeast(0),
+            autoAsrWhileCharging = prefs[KEY_AUTO_ASR_CHARGING] ?: true,
+            asrModelPreset = runCatching { AsrModelPreset.valueOf(asrPresetName) }
+                .getOrDefault(AsrModelPreset.SENSE_VOICE_INT8)
         )
     }
 
@@ -105,6 +112,18 @@ class SettingsRepository private constructor(private val appContext: Context) {
         }
     }
 
+    suspend fun setAutoAsrWhileCharging(enabled: Boolean) {
+        appContext.settingsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_ASR_CHARGING] = enabled
+        }
+    }
+
+    suspend fun setAsrModelPreset(preset: AsrModelPreset) {
+        appContext.settingsDataStore.edit { prefs ->
+            prefs[KEY_ASR_MODEL_PRESET] = preset.name
+        }
+    }
+
     companion object {
         private val KEY_RECORDING_ENABLED = booleanPreferencesKey("is_recording_enabled")
         private val KEY_SAMPLE_RATE_PROFILE = stringPreferencesKey("sample_rate_profile")
@@ -114,6 +133,8 @@ class SettingsRepository private constructor(private val appContext: Context) {
         private val KEY_PAUSE_ON_SPEAKER = booleanPreferencesKey("pause_on_speaker_playback")
         private val KEY_MAX_STORAGE_MB = intPreferencesKey("max_storage_mb")
         private val KEY_MAX_RETENTION_DAYS = intPreferencesKey("max_retention_days")
+        private val KEY_AUTO_ASR_CHARGING = booleanPreferencesKey("auto_asr_charging")
+        private val KEY_ASR_MODEL_PRESET = stringPreferencesKey("asr_model_preset")
 
         @Volatile
         private var instance: SettingsRepository? = null

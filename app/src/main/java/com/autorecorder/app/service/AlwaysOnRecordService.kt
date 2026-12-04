@@ -117,7 +117,7 @@ class AlwaysOnRecordService : Service() {
             ACTION_STOP -> {
                 serviceScope.launch {
                     settingsRepo.setRecordingEnabled(false)
-                    stopPipelineAndSelf("已手动停止自动记录")
+                    stopPipelineAndSelf("已手动停止语音笔记")
                 }
                 return START_NOT_STICKY
             }
@@ -128,7 +128,7 @@ class AlwaysOnRecordService : Service() {
         }
 
         if (!hasRecordPermission()) {
-            ServiceStateBus.resetStopped("缺少麦克风权限，无法启动记录")
+            ServiceStateBus.resetStopped("缺少麦克风权限，无法开启语音笔记")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -209,7 +209,7 @@ class AlwaysOnRecordService : Service() {
         settingsJob = serviceScope.launch {
             settingsRepo.settingsFlow.collectLatest { settings ->
                 if (!settings.isRecordingEnabled && pipeline != null) {
-                    stopPipelineAndSelf("自动记录已关闭")
+                    stopPipelineAndSelf("语音笔记已关闭")
                     return@collectLatest
                 }
                 applySettingsToPipeline(settings)

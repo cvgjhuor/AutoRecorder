@@ -33,7 +33,13 @@ data class RecordingEntity(
     val isRecovered: Boolean = false,
     val note: String? = null,
     val publicExportUri: String? = null,
-    // Reserved for Phase 4 offline ASR (Sherpa-ONNX)
     val transcript: String? = null,
-    val asrStatus: Int = 0
+    val asrStatus: Int = AsrStatus.NONE
 )
+
+object AsrStatus {
+    const val NONE = 0
+    const val RUNNING = 1
+    const val DONE = 2
+    const val FAILED = 3
+}

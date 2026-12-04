@@ -65,7 +65,7 @@ class KeepAliveWatchdogWorker(
     override suspend fun doWork(): Result {
         ServiceRecoveryHelper.attemptStartOrNotify(
             applicationContext,
-            "后台语音笔记服务已被系统暂停，点击此处 1 秒恢复。"
+            "后台语音笔记服务已被系统暂停，点此 1 秒恢复。"
         )
         return Result.success()
     }

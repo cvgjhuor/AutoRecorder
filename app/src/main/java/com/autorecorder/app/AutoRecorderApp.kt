@@ -1,6 +1,9 @@
 package com.autorecorder.app
 
 import android.app.Application
+import com.autorecorder.app.asr.AsrModelManager
+import com.autorecorder.app.asr.ChargingAsrWorker
+import com.autorecorder.app.data.db.AppDatabase
 import com.autorecorder.app.data.storage.OrphanFileRecovery
 import com.autorecorder.app.data.storage.StorageCleanupWorker
 import com.autorecorder.app.data.prefs.SettingsRepository
@@ -26,12 +29,16 @@ class AutoRecorderApp : Application() {
         StorageCleanupWorker.schedule(this)
 
         appScope.launch {
+            AppDatabase.getInstance(this@AutoRecorderApp).recordingDao().resetStuckAsrStatus()
+            val settings = SettingsRepository.getInstance(this@AutoRecorderApp).getSnapshot()
+            AsrModelManager.refreshState(this@AutoRecorderApp, settings.asrModelPreset)
+            ChargingAsrWorker.schedule(this@AutoRecorderApp)
             OrphanFileRecovery.recoverOrphans(this@AutoRecorderApp)
-            if (SettingsRepository.getInstance(this@AutoRecorderApp).getSnapshot().isRecordingEnabled) {
+            if (settings.isRecordingEnabled) {
                 KeepAliveWatchdogWorker.schedule(this@AutoRecorderApp)
                 ServiceRecoveryHelper.attemptStartOrNotify(
                     this@AutoRecorderApp,
-                    "应用重启后服务尚未运行，点击此处恢复自动语音笔记。"
+                    "应用重启后语音笔记服务尚未运行，点此恢复。"
                 )
             }
         }

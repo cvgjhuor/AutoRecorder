@@ -21,8 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -59,8 +63,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.autorecorder.app.audio.PipelineState
+import com.autorecorder.app.data.db.AsrStatus
 import com.autorecorder.app.data.db.RecordingEntity
 import com.autorecorder.app.service.ServiceUiState
 import java.time.Instant
@@ -83,6 +89,7 @@ fun TimelineScreen(
     onToggleStar: (RecordingEntity) -> Unit,
     onUpdateNote: (RecordingEntity, String?) -> Unit,
     onExportToSystem: (RecordingEntity) -> Unit,
+    onTranscribe: (RecordingEntity) -> Unit,
     onPlayPause: (RecordingEntity) -> Unit,
     onSeek: (Long) -> Unit,
     onCycleSpeed: () -> Unit,
@@ -93,13 +100,16 @@ fun TimelineScreen(
 ) {
     var expandedId by remember { mutableStateOf<Long?>(null) }
     var showStarredOnly by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var pendingDeleteEntity by remember { mutableStateOf<RecordingEntity?>(null) }
     var pendingNoteEntity by remember { mutableStateOf<RecordingEntity?>(null) }
     var draftNoteText by remember { mutableStateOf("") }
 
     val starredCount = remember(recordings) { recordings.count { it.isStarred } }
-    val visibleRecordings = remember(recordings, showStarredOnly) {
-        if (showStarredOnly) recordings.filter { it.isStarred } else recordings
+    val visibleRecordings = remember(recordings, showStarredOnly, searchQuery) {
+        recordings.filter { item ->
+            (!showStarredOnly || item.isStarred) && matchesRecordingSearch(item, searchQuery)
+        }
     }
 
     val grouped = remember(visibleRecordings) {
@@ -122,6 +132,26 @@ fun TimelineScreen(
         }
 
         if (recordings.isNotEmpty()) {
+            item(key = "search_bar") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清除搜索")
+                            }
+                        }
+                    },
+                    placeholder = { Text("搜索转写文字、备注或日期关键词") }
+                )
+            }
+
             item(key = "filter_bar") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -165,15 +195,22 @@ fun TimelineScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (showStarredOnly) "暂无星标语音笔记" else "暂无语音笔记片段",
+                            text = when {
+                                searchQuery.isNotBlank() -> "未找到匹配“$searchQuery”的笔记"
+                                showStarredOnly -> "暂无星标语音笔记"
+                                else -> "暂无语音笔记片段"
+                            },
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (showStarredOnly) {
-                                "点击任意片段右侧 ★ 按钮即可收藏；星标片段永久禁止删除，并会自动导出备份到系统文件夹。"
-                            } else {
-                                "开启自动记录后，检测到说话声会自动保存，说完停顿片刻自动归档并显示在此处。"
+                            text = when {
+                                searchQuery.isNotBlank() ->
+                                    "请尝试更换关键词，或点击右侧清除搜索；只有已完成转文字或写了备注的片段支持关键词匹配。"
+                                showStarredOnly ->
+                                    "点击任意片段右侧 ★ 按钮即可收藏；星标片段永久禁止删除，并会自动导出备份到系统文件夹。"
+                                else ->
+                                    "点击上方按钮开启语音笔记，生成的音频片段与转写文字将按日期归档显示在此处。"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -213,6 +250,7 @@ fun TimelineScreen(
                             pendingNoteEntity = item
                         },
                         onExportToSystem = { onExportToSystem(item) },
+                        onTranscribe = { onTranscribe(item) },
                         onPlayPause = { onPlayPause(item) },
                         onSeek = onSeek,
                         onCycleSpeed = onCycleSpeed,
@@ -334,7 +372,7 @@ private fun MasterControlCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "智能语音笔记",
+                    text = "语音笔记",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -395,9 +433,9 @@ private fun MasterControlCard(
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
                             text = if (!hasRecordPermission) {
-                                "缺少麦克风权限，无法开启自动记录"
+                                "需要麦克风权限才能录入语音笔记"
                             } else {
-                                "建议开启通知权限，用于展示当前记录状态与恢复提醒"
+                                "建议开启通知权限，用于展示当前状态与恢复提醒"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
@@ -433,7 +471,7 @@ private fun MasterControlCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (isRunning) "停止自动记录" else "开启自动语音笔记")
+                Text(if (isRunning) "停止语音笔记" else "开启语音笔记")
             }
 
             if (!serviceState.statusNote.isNullOrBlank()) {
@@ -458,6 +496,7 @@ private fun RecordingCard(
     onToggleStar: () -> Unit,
     onOpenNoteEditor: () -> Unit,
     onExportToSystem: () -> Unit,
+    onTranscribe: () -> Unit,
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onCycleSpeed: () -> Unit,
@@ -517,6 +556,20 @@ private fun RecordingCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             TagPill(text = "已导系统", color = Color(0xFF2E7D32))
                         }
+                        when (entity.asrStatus) {
+                            AsrStatus.RUNNING -> {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TagPill(text = "转写中", color = Color(0xFF1976D2))
+                            }
+                            AsrStatus.DONE -> if (!entity.transcript.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TagPill(text = "已转文字", color = Color(0xFF5E35B1))
+                            }
+                            AsrStatus.FAILED -> {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TagPill(text = "转写失败", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -524,6 +577,16 @@ private fun RecordingCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (!isExpanded && !entity.transcript.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = entity.transcript,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 IconButton(onClick = onToggleStar) {
@@ -537,6 +600,31 @@ private fun RecordingCard(
 
             AnimatedVisibility(visible = isExpanded) {
                 Column(modifier = Modifier.padding(top = 10.dp)) {
+                    if (!entity.transcript.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = entity.transcript,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    } else if (entity.asrStatus == AsrStatus.DONE) {
+                        Text(
+                            text = "（该片段未识别出明显文字内容）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
+
                     Slider(
                         value = currentPosMs.coerceAtMost(effectiveDurationMs).toFloat(),
                         onValueChange = { target -> sliderOverrideMs = target.toLong() },
@@ -577,6 +665,20 @@ private fun RecordingCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        OutlinedButton(
+                            onClick = onTranscribe,
+                            enabled = entity.asrStatus != AsrStatus.RUNNING
+                        ) {
+                            Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                when (entity.asrStatus) {
+                                    AsrStatus.RUNNING -> "转写中..."
+                                    AsrStatus.DONE -> "重转文字"
+                                    else -> "转文字"
+                                }
+                            )
+                        }
                         OutlinedButton(onClick = onOpenNoteEditor) {
                             Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -617,6 +719,15 @@ private fun RecordingCard(
     }
 }
 
+internal fun matchesRecordingSearch(entity: RecordingEntity, rawQuery: String): Boolean {
+    val q = rawQuery.trim()
+    if (q.isEmpty()) return true
+    return entity.transcript?.contains(q, ignoreCase = true) == true ||
+        entity.note?.contains(q, ignoreCase = true) == true ||
+        entity.dateKey.contains(q, ignoreCase = true) ||
+        entity.fileName.contains(q, ignoreCase = true)
+}
+
 @Composable
 private fun TagPill(text: String, color: Color) {
     Box(
@@ -638,17 +749,15 @@ private fun resolveBadge(state: ServiceUiState): Pair<String, Color> {
         !state.isServiceRunning || state.pipelineState == PipelineState.STOPPED ->
             "已停止" to Color(0xFF757575)
         state.isSystemMicMutedSuspected ->
-            "暂未检测到麦克风信号" to Color(0xFFD32F2F)
+            "麦克风暂不可用" to Color(0xFFD32F2F)
         state.isSpeakerPaused ->
-            "外放避让中" to Color(0xFFF57C00)
+            "媒体外放暂停中" to Color(0xFFF57C00)
         state.isClientSilenced || state.pipelineState == PipelineState.WAITING_FOR_MIC ->
-            "通话/其他应用使用中" to Color(0xFFF57C00)
+            "通话/应用占用中" to Color(0xFFF57C00)
         state.pipelineState == PipelineState.L2_RECORDING ->
-            "正在记录 (L2)" to Color(0xFFD32F2F)
-        state.pipelineState == PipelineState.L1_VAD_VERIFY ->
-            "语音识别中 (L1)" to Color(0xFF1976D2)
+            "正在保存" to Color(0xFFD32F2F)
         else ->
-            "待命检测中 (L0)" to Color(0xFF2E7D32)
+            "运行中" to Color(0xFF2E7D32)
     }
 }
 
