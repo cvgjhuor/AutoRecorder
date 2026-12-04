@@ -80,6 +80,9 @@ class AudioCapturePipeline(
     private var activeAudioRecord: AudioRecord? = null
 
     @Volatile
+    private var pendingConfig: AudioPipelineConfig? = null
+
+    @Volatile
     private var telemetry = CaptureTelemetry()
 
     private var captureThread: Thread? = null
@@ -135,10 +138,10 @@ class AudioCapturePipeline(
     }
 
     /**
-     * Updates runtime configuration (sensitivity, silence split, max duration).
+     * Requests runtime configuration update, applied safely on the capture thread.
      */
     fun updateConfig(newConfig: AudioPipelineConfig) {
-        stateMachine.updateConfig(newConfig)
+        pendingConfig = newConfig
     }
 
     /**
@@ -149,24 +152,31 @@ class AudioCapturePipeline(
     }
 
     /**
-     * Stops capture, interrupts any blocking `AudioRecord.read()`, flushes active segments,
-     * and releases hardware & ONNX resources.
+     * Stops capture cleanly without racing the capture thread over state machine or ONNX resources.
      */
     @Synchronized
     fun stop() {
-        if (!running.getAndSet(false)) return
+        val thread = captureThread
+        val wasRunning = running.getAndSet(false)
+        if (!wasRunning && thread == null) {
+            vadDetector.close()
+            resetStoppedTelemetry()
+            return
+        }
 
         runCatching { activeAudioRecord?.stop() }
-        runCatching { captureThread?.interrupt() }
-        runCatching { captureThread?.join(STOP_JOIN_TIMEOUT_MS) }
-        captureThread = null
-
-        releaseAudioRecord(activeAudioRecord)
-        activeAudioRecord = null
-
-        stateMachine.interruptTo(PipelineState.STOPPED, System.currentTimeMillis())
-        vadDetector.close()
-        updateTelemetry(state = PipelineState.STOPPED, peakAmplitude = 0, isClientSilenced = false)
+        runCatching { thread?.interrupt() }
+        if (thread != null && Thread.currentThread() !== thread) {
+            runCatching { thread.join(STOP_JOIN_TIMEOUT_MS) }
+        }
+        if (thread == null || !thread.isAlive) {
+            captureThread = null
+            releaseAudioRecord(activeAudioRecord)
+            activeAudioRecord = null
+            stateMachine.interruptTo(PipelineState.STOPPED, System.currentTimeMillis())
+            vadDetector.close()
+            resetStoppedTelemetry()
+        }
     }
 
     private fun captureLoop() {
@@ -178,20 +188,25 @@ class AudioCapturePipeline(
 
         var record = acquireAndStartAudioRecord(profile)
         if (record == null) {
-            stateMachine.interruptTo(PipelineState.WAITING_FOR_MIC, System.currentTimeMillis())
+            enterWaitingForMic(System.currentTimeMillis())
         } else {
             stateMachine.resumeToSleepGate()
         }
 
         try {
             while (running.get()) {
+                val updated = pendingConfig
+                if (updated != null) {
+                    pendingConfig = null
+                    if (updated.profile == stateMachine.config.profile) {
+                        stateMachine.updateConfig(updated)
+                    }
+                }
+
                 // 1. Check conflict / external pause conditions before blocking read.
                 if (silencedBySystem || externalPauseRequested.get() || record == null) {
                     if (stateMachine.state != PipelineState.WAITING_FOR_MIC) {
-                        stateMachine.interruptTo(
-                            PipelineState.WAITING_FOR_MIC,
-                            System.currentTimeMillis()
-                        )
+                        enterWaitingForMic(System.currentTimeMillis())
                     }
 
                     if (record == null) {
@@ -242,10 +257,7 @@ class AudioCapturePipeline(
                     val readSamples = record.read(batchBuf, 0, batchBuf.size, AudioRecord.READ_BLOCKING)
                     if (readSamples < 0) {
                         Log.w(TAG, "AudioRecord L0 read error=$readSamples; releasing for probe")
-                        stateMachine.interruptTo(
-                            PipelineState.WAITING_FOR_MIC,
-                            System.currentTimeMillis()
-                        )
+                        enterWaitingForMic(System.currentTimeMillis())
                         releaseAudioRecord(record)
                         record = null
                         continue
@@ -266,10 +278,7 @@ class AudioCapturePipeline(
                     val readSamples = record.read(frameBuf, 0, frameBuf.size, AudioRecord.READ_BLOCKING)
                     if (readSamples < 0) {
                         Log.w(TAG, "AudioRecord L1/L2 read error=$readSamples; releasing for probe")
-                        stateMachine.interruptTo(
-                            PipelineState.WAITING_FOR_MIC,
-                            System.currentTimeMillis()
-                        )
+                        enterWaitingForMic(System.currentTimeMillis())
                         releaseAudioRecord(record)
                         record = null
                         continue
@@ -289,8 +298,13 @@ class AudioCapturePipeline(
                 }
             }
         } finally {
+            // Clear interrupt flag from stop() before draining MediaCodec EOS and closing JNI VAD.
+            Thread.interrupted()
+            runCatching { stateMachine.interruptTo(PipelineState.STOPPED, System.currentTimeMillis()) }
             releaseAudioRecord(record)
             activeAudioRecord = null
+            runCatching { vadDetector.close() }
+            resetStoppedTelemetry()
         }
     }
 
@@ -409,13 +423,28 @@ class AudioCapturePipeline(
         consecutiveZeroSamples = 0L
         Log.w(TAG, "Sustained all-zero PCM while unsilenced; self-healing AudioRecord")
 
-        stateMachine.interruptTo(PipelineState.WAITING_FOR_MIC, now)
+        enterWaitingForMic(now)
         releaseAudioRecord(oldRecord)
         val freshRecord = acquireAndStartAudioRecord(profile)
         if (freshRecord != null && !silencedBySystem && !externalPauseRequested.get()) {
             stateMachine.resumeToSleepGate()
         }
         return freshRecord
+    }
+
+    private fun enterWaitingForMic(nowMs: Long) {
+        stateMachine.interruptTo(PipelineState.WAITING_FOR_MIC, nowMs)
+        updateTelemetry(state = PipelineState.WAITING_FOR_MIC, peakAmplitude = 0)
+    }
+
+    private fun resetStoppedTelemetry() {
+        updateTelemetry(
+            state = PipelineState.STOPPED,
+            peakAmplitude = 0,
+            isClientSilenced = false,
+            isSystemMicMutedSuspected = false,
+            routedBuiltInMic = true
+        )
     }
 
     private fun sleepInterruptibly(durationMs: Long): Boolean {
@@ -451,7 +480,7 @@ class AudioCapturePipeline(
         private const val TAG = "AudioCapturePipeline"
         private const val HARDWARE_PROBE_INTERVAL_MS = 3_000L
         private const val CONFLICT_SETTLE_DELAY_MS = 1_500L
-        private const val STOP_JOIN_TIMEOUT_MS = 1_500L
+        private const val STOP_JOIN_TIMEOUT_MS = 3_000L
         private const val ZERO_SILENCE_ALERT_SECONDS = 3L
         private const val ZERO_STREAM_SELF_HEAL_COOLDOWN_MS = 30_000L
     }

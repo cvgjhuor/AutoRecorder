@@ -16,6 +16,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -33,6 +35,8 @@ import com.autorecorder.app.data.db.RecordingEntity
 import com.autorecorder.app.data.prefs.AppSettings
 import com.autorecorder.app.data.prefs.SettingsRepository
 import com.autorecorder.app.data.storage.ActiveRecordingTracker
+import com.autorecorder.app.data.storage.ExportOutcome
+import com.autorecorder.app.data.storage.PublicExportManager
 import com.autorecorder.app.service.AlwaysOnRecordService
 import com.autorecorder.app.service.ServiceStateBus
 import com.autorecorder.app.ui.settings.KeepAliveHealthStatus
@@ -74,10 +78,19 @@ class MainActivity : ComponentActivity() {
             }
 
             val scope = rememberCoroutineScope()
+            val snackbarHostState = remember { SnackbarHostState() }
             var selectedTab by remember { mutableIntStateOf(0) }
+
+            val showMessage: (String) -> Unit = { msg ->
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
 
             MaterialTheme {
                 Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         NavigationBar {
                             NavigationBarItem(
@@ -110,8 +123,49 @@ class MainActivity : ComponentActivity() {
                                 toggleRecordingService(settingsRepo, scope, enable)
                             },
                             onToggleStar = { item ->
-                                scope.launch(Dispatchers.IO) {
-                                    recordingDao.setStarred(item.id, !item.isStarred)
+                                val nextStarred = !item.isStarred
+                                scope.launch {
+                                    val result = PublicExportManager.setStarredWithAutoExport(
+                                        this@MainActivity,
+                                        item.id,
+                                        nextStarred
+                                    )
+                                    val msg = if (!result.starred) {
+                                        "已取消星标保护（系统目录原有导出保留不变）"
+                                    } else {
+                                        when (val out = result.exportOutcome) {
+                                            is ExportOutcome.Exported ->
+                                                "已星标保护，并自动导出到 ${out.folderLabel}/${out.displayName}"
+                                            is ExportOutcome.AlreadyPresent ->
+                                                "已星标保护，系统目录已有备份 ${out.folderLabel}/${out.displayName}"
+                                            is ExportOutcome.Failed ->
+                                                "已星标保护，但导出系统目录失败：${out.reason}"
+                                            null -> "已星标保护"
+                                        }
+                                    }
+                                    showMessage(msg)
+                                }
+                            },
+                            onUpdateNote = { item, newNote ->
+                                scope.launch {
+                                    PublicExportManager.updateNoteAndSyncExport(
+                                        this@MainActivity,
+                                        item.id,
+                                        newNote
+                                    )
+                                    showMessage(if (newNote.isNullOrBlank()) "已清除备注" else "已保存备注")
+                                }
+                            },
+                            onExportToSystem = { item ->
+                                scope.launch {
+                                    when (val out = PublicExportManager.exportRecordingToSystem(this@MainActivity, item)) {
+                                        is ExportOutcome.Exported ->
+                                            showMessage("已导出到系统目录：${out.folderLabel}/${out.displayName}")
+                                        is ExportOutcome.AlreadyPresent ->
+                                            showMessage("系统目录已存在：${out.folderLabel}/${out.displayName}")
+                                        is ExportOutcome.Failed ->
+                                            showMessage("导出失败：${out.reason}")
+                                    }
                                 }
                             },
                             onPlayPause = { item ->
@@ -124,12 +178,21 @@ class MainActivity : ComponentActivity() {
                             onSeek = { posMs -> playerController.seekTo(posMs) },
                             onCycleSpeed = { playerController.cycleSpeed() },
                             onShare = ::shareRecordingFile,
+                            onBlockedStarDelete = {
+                                showMessage("已星标永久保护不可删除；若需删除请先取消 ★ 星标")
+                            },
                             onDelete = { item ->
-                                if (item.filePath != ActiveRecordingTracker.activeFilePath) {
+                                if (item.isStarred) {
+                                    showMessage("已星标永久保护不可删除")
+                                } else if (item.filePath == ActiveRecordingTracker.activeFilePath) {
+                                    showMessage("当前片段正在写入，暂不可删除")
+                                } else {
                                     playerController.stopIfPlaying(item.id)
                                     scope.launch(Dispatchers.IO) {
-                                        runCatching { File(item.filePath).delete() }
-                                        recordingDao.deleteById(item.id)
+                                        val deletedRows = recordingDao.deleteNonStarredById(item.id)
+                                        if (deletedRows > 0) {
+                                            runCatching { File(item.filePath).delete() }
+                                        }
                                     }
                                 }
                             },

@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,22 +23,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,17 +81,29 @@ fun TimelineScreen(
     onRequestPermissions: () -> Unit,
     onToggleRecording: (enable: Boolean) -> Unit,
     onToggleStar: (RecordingEntity) -> Unit,
+    onUpdateNote: (RecordingEntity, String?) -> Unit,
+    onExportToSystem: (RecordingEntity) -> Unit,
     onPlayPause: (RecordingEntity) -> Unit,
     onSeek: (Long) -> Unit,
     onCycleSpeed: () -> Unit,
     onShare: (RecordingEntity) -> Unit,
+    onBlockedStarDelete: () -> Unit,
     onDelete: (RecordingEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var expandedId by remember { mutableStateOf<Long?>(null) }
+    var showStarredOnly by remember { mutableStateOf(false) }
+    var pendingDeleteEntity by remember { mutableStateOf<RecordingEntity?>(null) }
+    var pendingNoteEntity by remember { mutableStateOf<RecordingEntity?>(null) }
+    var draftNoteText by remember { mutableStateOf("") }
 
-    val grouped = remember(recordings) {
-        recordings.groupBy { it.dateKey }
+    val starredCount = remember(recordings) { recordings.count { it.isStarred } }
+    val visibleRecordings = remember(recordings, showStarredOnly) {
+        if (showStarredOnly) recordings.filter { it.isStarred } else recordings
+    }
+
+    val grouped = remember(visibleRecordings) {
+        visibleRecordings.groupBy { it.dateKey }
     }
 
     LazyColumn(
@@ -101,7 +121,36 @@ fun TimelineScreen(
             )
         }
 
-        if (recordings.isEmpty()) {
+        if (recordings.isNotEmpty()) {
+            item(key = "filter_bar") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !showStarredOnly,
+                        onClick = { showStarredOnly = false },
+                        label = { Text("全部 (${recordings.size})") }
+                    )
+                    FilterChip(
+                        selected = showStarredOnly,
+                        onClick = { showStarredOnly = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = Color(0xFFFFB300)
+                            )
+                        },
+                        label = { Text("只看星标 ($starredCount)") }
+                    )
+                }
+            }
+        }
+
+        if (visibleRecordings.isEmpty()) {
             item(key = "empty_hint") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -116,12 +165,16 @@ fun TimelineScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "暂无语音笔记片段",
+                            text = if (showStarredOnly) "暂无星标语音笔记" else "暂无语音笔记片段",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "开启自动记录后，检测到说话声会自动保存，说完停顿片刻自动归档并显示在此处。",
+                            text = if (showStarredOnly) {
+                                "点击任意片段右侧 ★ 按钮即可收藏；星标片段永久禁止删除，并会自动导出备份到系统文件夹。"
+                            } else {
+                                "开启自动记录后，检测到说话声会自动保存，说完停顿片刻自动归档并显示在此处。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -155,15 +208,107 @@ fun TimelineScreen(
                             expandedId = if (expandedId == item.id) null else item.id
                         },
                         onToggleStar = { onToggleStar(item) },
+                        onOpenNoteEditor = {
+                            draftNoteText = item.note.orEmpty()
+                            pendingNoteEntity = item
+                        },
+                        onExportToSystem = { onExportToSystem(item) },
                         onPlayPause = { onPlayPause(item) },
                         onSeek = onSeek,
                         onCycleSpeed = onCycleSpeed,
                         onShare = { onShare(item) },
-                        onDelete = { onDelete(item) }
+                        onDeleteClick = {
+                            if (item.isStarred) {
+                                onBlockedStarDelete()
+                            } else {
+                                pendingDeleteEntity = item
+                            }
+                        }
                     )
                 }
             }
         }
+    }
+
+    pendingDeleteEntity?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteEntity = null },
+            title = { Text("确认删除这条语音笔记？") },
+            text = {
+                val timeText = formatTimeRange(target.startTimeMs, target.endTimeMs)
+                val noteLine = target.note?.takeIf { it.isNotBlank() }?.let { "\n备注：$it" } ?: ""
+                Text("时段：$timeText$noteLine\n删除后将永久移除本地音频与记录，无法恢复。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteEntity = null
+                        onDelete(target)
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteEntity = null }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    pendingNoteEntity?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingNoteEntity = null },
+            title = { Text("编辑语音笔记备注") },
+            text = {
+                Column {
+                    Text(
+                        text = "${formatDateSectionLabel(target.dateKey)} ${formatTimeRange(target.startTimeMs, target.endTimeMs)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = draftNoteText,
+                        onValueChange = { draftNoteText = it },
+                        placeholder = { Text("例如：和客户讨论部署方案") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingNoteEntity = null
+                        onUpdateNote(target, draftNoteText)
+                    }
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (!target.note.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                pendingNoteEntity = null
+                                onUpdateNote(target, null)
+                            }
+                        ) {
+                            Text("清空")
+                        }
+                    }
+                    TextButton(onClick = { pendingNoteEntity = null }) {
+                        Text("取消")
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -303,6 +448,7 @@ private fun MasterControlCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecordingCard(
     entity: RecordingEntity,
@@ -310,11 +456,13 @@ private fun RecordingCard(
     playbackState: PlaybackUiState,
     onToggleExpand: () -> Unit,
     onToggleStar: () -> Unit,
+    onOpenNoteEditor: () -> Unit,
+    onExportToSystem: () -> Unit,
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onCycleSpeed: () -> Unit,
     onShare: () -> Unit,
-    onDelete: () -> Unit
+    onDeleteClick: () -> Unit
 ) {
     val isThisActive = playbackState.activeRecordingId == entity.id
     val isThisPlaying = isThisActive && playbackState.isPlaying
@@ -323,7 +471,8 @@ private fun RecordingCard(
     } else {
         entity.durationMs.coerceAtLeast(1L)
     }
-    val currentPosMs = if (isThisActive) playbackState.positionMs else 0L
+    var sliderOverrideMs by remember(entity.id) { mutableStateOf<Long?>(null) }
+    val currentPosMs = sliderOverrideMs ?: if (isThisActive) playbackState.positionMs else 0L
 
     Card(
         modifier = Modifier
@@ -337,10 +486,23 @@ private fun RecordingCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    if (!entity.note.isNullOrBlank()) {
+                        Text(
+                            text = entity.note,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "${formatTimeRange(entity.startTimeMs, entity.endTimeMs)}",
-                            style = MaterialTheme.typography.titleSmall,
+                            text = formatTimeRange(entity.startTimeMs, entity.endTimeMs),
+                            style = if (entity.note.isNullOrBlank()) {
+                                MaterialTheme.typography.titleSmall
+                            } else {
+                                MaterialTheme.typography.bodySmall
+                            },
                             fontWeight = FontWeight.SemiBold
                         )
                         if (entity.isRecovered) {
@@ -350,6 +512,10 @@ private fun RecordingCard(
                         if (entity.sampleRate == 8_000) {
                             Spacer(modifier = Modifier.width(6.dp))
                             TagPill(text = "8kHz", color = MaterialTheme.colorScheme.secondary)
+                        }
+                        if (!entity.publicExportUri.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            TagPill(text = "已导系统", color = Color(0xFF2E7D32))
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -363,7 +529,7 @@ private fun RecordingCard(
                 IconButton(onClick = onToggleStar) {
                     Icon(
                         imageVector = if (entity.isStarred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        contentDescription = "星标收藏",
+                        contentDescription = if (entity.isStarred) "已星标保护" else "星标收藏并导出",
                         tint = if (entity.isStarred) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -373,7 +539,11 @@ private fun RecordingCard(
                 Column(modifier = Modifier.padding(top = 10.dp)) {
                     Slider(
                         value = currentPosMs.coerceAtMost(effectiveDurationMs).toFloat(),
-                        onValueChange = { target -> onSeek(target.toLong()) },
+                        onValueChange = { target -> sliderOverrideMs = target.toLong() },
+                        onValueChangeFinished = {
+                            sliderOverrideMs?.let(onSeek)
+                            sliderOverrideMs = null
+                        },
                         valueRange = 0f..effectiveDurationMs.toFloat().coerceAtLeast(1f),
                         enabled = isThisActive
                     )
@@ -399,15 +569,45 @@ private fun RecordingCard(
                             TextButton(onClick = onCycleSpeed) {
                                 Text("${playbackState.speed}x")
                             }
-                            IconButton(onClick = onShare) {
-                                Icon(Icons.Filled.Share, contentDescription = "导出分享")
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(onClick = onOpenNoteEditor) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (entity.note.isNullOrBlank()) "备注" else "改备注")
+                        }
+                        OutlinedButton(onClick = onExportToSystem) {
+                            Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("存系统")
+                        }
+                        OutlinedButton(onClick = onShare) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("分享")
+                        }
+                        if (entity.isStarred) {
+                            OutlinedButton(onClick = onDeleteClick) {
+                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("已受保护")
                             }
-                            IconButton(onClick = onDelete) {
+                        } else {
+                            OutlinedButton(onClick = onDeleteClick) {
                                 Icon(
                                     Icons.Filled.Delete,
-                                    contentDescription = "删除",
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.error
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("删除", color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }

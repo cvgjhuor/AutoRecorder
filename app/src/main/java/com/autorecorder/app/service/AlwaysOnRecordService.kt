@@ -24,6 +24,8 @@ import com.autorecorder.app.data.db.RecordingEntity
 import com.autorecorder.app.data.prefs.AppSettings
 import com.autorecorder.app.data.prefs.SettingsRepository
 import com.autorecorder.app.data.storage.ActiveRecordingTracker
+import com.autorecorder.app.data.storage.ExportOutcome
+import com.autorecorder.app.data.storage.PublicExportManager
 import com.autorecorder.app.data.storage.RecordingFileManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,8 @@ import kotlinx.coroutines.launch
 class AlwaysOnRecordService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // Outlives serviceScope.cancel() in onDestroy() so final flushed segments always persist/export.
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var conflictGuard: ConflictGuard
@@ -184,8 +188,9 @@ class AlwaysOnRecordService : Service() {
             shutdownReceiverRegistered = false
         }
         conflictGuard.stop()
-        pipeline?.stop()
+        val stoppingPipeline = pipeline
         pipeline = null
+        stoppingPipeline?.stop()
         ActiveRecordingTracker.activeFilePath = null
         releaseWakeLockIfHeld()
         ServiceStateBus.resetStopped()
@@ -263,12 +268,13 @@ class AlwaysOnRecordService : Service() {
             releaseWakeLockIfHeld()
         }
 
+        val runningNow = state != PipelineState.STOPPED && pipeline != null
         val prev = ServiceStateBus.state.value
-        val visibleAmplitude = if (conflictGuard.isLowBatterySurvival) 0 else peakAmplitude
+        val visibleAmplitude = if (!runningNow || conflictGuard.isLowBatterySurvival) 0 else peakAmplitude
 
         ServiceStateBus.update {
             it.copy(
-                isServiceRunning = true,
+                isServiceRunning = runningNow,
                 pipelineState = state,
                 peakAmplitude = visibleAmplitude,
                 isClientSilenced = isClientSilenced,
@@ -314,7 +320,8 @@ class AlwaysOnRecordService : Service() {
         starCurrentSegmentPending = false
         ServiceStateBus.update { it.copy(isStarPendingForActiveSegment = false) }
 
-        serviceScope.launch(Dispatchers.IO) {
+        persistScope.launch {
+            val dao = AppDatabase.getInstance(applicationContext).recordingDao()
             val entity = RecordingEntity(
                 filePath = file.absolutePath,
                 fileName = file.name,
@@ -328,9 +335,12 @@ class AlwaysOnRecordService : Service() {
                 isStarred = shouldStar,
                 isRecovered = false
             )
-            AppDatabase.getInstance(this@AlwaysOnRecordService)
-                .recordingDao()
-                .insertIgnore(entity)
+            val rowId = dao.insertIgnore(entity)
+            if (shouldStar && rowId > 0L) {
+                dao.getById(rowId)?.let { saved ->
+                    PublicExportManager.exportRecordingToSystem(applicationContext, saved)
+                }
+            }
         }
     }
 
@@ -341,18 +351,23 @@ class AlwaysOnRecordService : Service() {
             ServiceStateBus.update {
                 it.copy(
                     isStarPendingForActiveSegment = true,
-                    statusNote = "当前片段保存结束后将自动收藏"
+                    statusNote = "当前片段保存结束后将自动收藏并导出到系统目录"
                 )
             }
             NotificationHelper.updateRecordingNotificationIfPermitted(this, ServiceStateBus.state.value)
         } else {
-            serviceScope.launch(Dispatchers.IO) {
-                val dao = AppDatabase.getInstance(this@AlwaysOnRecordService).recordingDao()
+            persistScope.launch {
+                val dao = AppDatabase.getInstance(applicationContext).recordingDao()
                 val latest = dao.getLatest()
                 if (latest != null) {
-                    dao.setStarred(latest.id, true)
+                    val res = PublicExportManager.setStarredWithAutoExport(applicationContext, latest.id, true)
+                    val exportSuffix = when (val out = res.exportOutcome) {
+                        is ExportOutcome.Exported -> "，已导出到 ${out.folderLabel}"
+                        is ExportOutcome.AlreadyPresent -> "，系统目录已有备份"
+                        else -> ""
+                    }
                     ServiceStateBus.update {
-                        it.copy(statusNote = "已收藏最近一段笔记 (${latest.fileName})")
+                        it.copy(statusNote = "已星标保护 (${latest.fileName})$exportSuffix")
                     }
                 }
             }
@@ -377,8 +392,9 @@ class AlwaysOnRecordService : Service() {
     private fun stopPipelineAndSelf(note: String) {
         KeepAliveWatchdogWorker.cancel(this)
         conflictGuard.stop()
-        pipeline?.stop()
+        val stoppingPipeline = pipeline
         pipeline = null
+        stoppingPipeline?.stop()
         ActiveRecordingTracker.activeFilePath = null
         releaseWakeLockIfHeld()
         ServiceStateBus.resetStopped(note)

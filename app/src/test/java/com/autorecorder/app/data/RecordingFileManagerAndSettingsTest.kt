@@ -3,6 +3,7 @@ package com.autorecorder.app.data
 import com.autorecorder.app.audio.SampleRateProfile
 import com.autorecorder.app.audio.SensitivityPreset
 import com.autorecorder.app.data.prefs.AppSettings
+import com.autorecorder.app.data.storage.PublicExportManager
 import com.autorecorder.app.data.storage.RecordingFileManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,5 +61,26 @@ class RecordingFileManagerAndSettingsTest {
         val unlimited = AppSettings(maxStorageMb = 0, maxRetentionDays = 0)
         assertEquals(AppSettings.UNLIMITED, unlimited.maxStorageMb)
         assertEquals(AppSettings.UNLIMITED, unlimited.maxRetentionDays)
+    }
+
+    @Test
+    fun `buildExportDisplayName sanitizes custom notes and preserves aac extension`() {
+        assertEquals(
+            "20261204_195800.aac",
+            PublicExportManager.buildExportDisplayName("20261204_195800.aac", null)
+        )
+        assertEquals(
+            "20261204_195800.aac",
+            PublicExportManager.buildExportDisplayName("20261204_195800.aac", "   ")
+        )
+        assertEquals(
+            "20261204_195800_客户_讨论_重点.aac",
+            PublicExportManager.buildExportDisplayName("20261204_195800.aac", "  客户/讨论: 重点*? ")
+        )
+        val longName = PublicExportManager.buildExportDisplayName(
+            "20261204_195800.aac",
+            "a".repeat(60)
+        )
+        assertEquals("20261204_195800_${"a".repeat(32)}.aac", longName)
     }
 }

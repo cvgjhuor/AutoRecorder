@@ -50,14 +50,16 @@ class StorageCleanupWorker(
             val overSpace = enforceSpaceLimit && totalBytes > maxBytes
             val overAge = enforceAgeLimit && item.startTimeMs < cutoffTimeMs
             if (!overSpace && !overAge) break
-            if (item.filePath == activePath) continue
+            if (item.isStarred || item.filePath == activePath) continue
 
-            val file = File(item.filePath)
-            if (file.exists()) {
-                runCatching { file.delete() }
+            val deletedRows = dao.deleteNonStarredById(item.id)
+            if (deletedRows > 0) {
+                val file = File(item.filePath)
+                if (file.exists()) {
+                    runCatching { file.delete() }
+                }
+                totalBytes = (totalBytes - item.fileSizeBytes).coerceAtLeast(0L)
             }
-            dao.deleteById(item.id)
-            totalBytes = (totalBytes - item.fileSizeBytes).coerceAtLeast(0L)
         }
 
         RecordingFileManager.pruneEmptyDateDirectories(

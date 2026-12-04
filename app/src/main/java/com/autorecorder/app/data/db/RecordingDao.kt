@@ -21,11 +21,20 @@ interface RecordingDao {
     @Query("SELECT * FROM recordings ORDER BY startTimeMs DESC LIMIT 1")
     suspend fun getLatest(): RecordingEntity?
 
+    @Query("SELECT * FROM recordings WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): RecordingEntity?
+
     @Query("UPDATE recordings SET isStarred = :starred WHERE id = :id")
     suspend fun setStarred(id: Long, starred: Boolean)
 
-    @Query("DELETE FROM recordings WHERE id = :id")
-    suspend fun deleteById(id: Long)
+    @Query("UPDATE recordings SET note = :note WHERE id = :id")
+    suspend fun updateNote(id: Long, note: String?)
+
+    @Query("UPDATE recordings SET publicExportUri = :uri WHERE id = :id")
+    suspend fun updatePublicExportUri(id: Long, uri: String?)
+
+    @Query("DELETE FROM recordings WHERE id = :id AND isStarred = 0")
+    suspend fun deleteNonStarredById(id: Long): Int
 
     @Query("SELECT * FROM recordings WHERE isStarred = 0 ORDER BY startTimeMs ASC")
     suspend fun getNonStarredAsc(): List<RecordingEntity>

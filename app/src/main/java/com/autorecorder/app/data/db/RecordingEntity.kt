@@ -31,6 +31,8 @@ data class RecordingEntity(
     val peakRms: Int,
     val isStarred: Boolean = false,
     val isRecovered: Boolean = false,
+    val note: String? = null,
+    val publicExportUri: String? = null,
     // Reserved for Phase 4 offline ASR (Sherpa-ONNX)
     val transcript: String? = null,
     val asrStatus: Int = 0
