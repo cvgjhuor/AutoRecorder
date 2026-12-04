@@ -14,6 +14,7 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.util.Log
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -83,6 +84,7 @@ class AudioCapturePipeline(
 
     private var captureThread: Thread? = null
     private var consecutiveZeroSamples = 0L
+    private var lastZeroSelfHealMs = 0L
 
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
@@ -125,6 +127,7 @@ class AudioCapturePipeline(
         running.set(true)
         silencedBySystem = false
         consecutiveZeroSamples = 0L
+        lastZeroSelfHealMs = 0L
 
         captureThread = Thread(::captureLoop, "AudioCaptureThread").apply {
             start()
@@ -215,10 +218,19 @@ class AudioCapturePipeline(
                     }
 
                     if (!silencedBySystem && !externalPauseRequested.get()) {
-                        // Conflict cleared -> wait 1.5s settle window before resuming capture.
+                        // Conflict cleared -> wait 1.5s settle window, then recreate AudioRecord so
+                        // Qualcomm/Samsung PAL HAL establishes a fresh Built-In Mic patch (avoiding
+                        // zombie all-zero streams after Bluetooth SCO / VoIP teardown).
                         if (!sleepInterruptibly(CONFLICT_SETTLE_DELAY_MS)) break
                         if (!silencedBySystem && !externalPauseRequested.get() && running.get()) {
-                            stateMachine.resumeToSleepGate()
+                            Log.i(TAG, "Conflict cleared; recreating AudioRecord for fresh mic patch")
+                            releaseAudioRecord(record)
+                            consecutiveZeroSamples = 0L
+                            updateTelemetry(isSystemMicMutedSuspected = false)
+                            record = acquireAndStartAudioRecord(profile)
+                            if (record != null && !silencedBySystem && !externalPauseRequested.get()) {
+                                stateMachine.resumeToSleepGate()
+                            }
                         }
                     }
                     continue
@@ -229,6 +241,7 @@ class AudioCapturePipeline(
                 if (currentState == PipelineState.L0_SLEEP_GATE) {
                     val readSamples = record.read(batchBuf, 0, batchBuf.size, AudioRecord.READ_BLOCKING)
                     if (readSamples < 0) {
+                        Log.w(TAG, "AudioRecord L0 read error=$readSamples; releasing for probe")
                         stateMachine.interruptTo(
                             PipelineState.WAITING_FOR_MIC,
                             System.currentTimeMillis()
@@ -238,7 +251,10 @@ class AudioCapturePipeline(
                         continue
                     }
                     if (readSamples > 0) {
-                        trackAllZeroSilence(batchBuf, readSamples)
+                        if (trackAllZeroSilenceAndCheckHeal(batchBuf, readSamples)) {
+                            record = attemptZeroStreamSelfHeal(record, profile)
+                            continue
+                        }
                         stateMachine.processL0Batch(
                             batch = batchBuf,
                             length = readSamples,
@@ -249,6 +265,7 @@ class AudioCapturePipeline(
                 } else {
                     val readSamples = record.read(frameBuf, 0, frameBuf.size, AudioRecord.READ_BLOCKING)
                     if (readSamples < 0) {
+                        Log.w(TAG, "AudioRecord L1/L2 read error=$readSamples; releasing for probe")
                         stateMachine.interruptTo(
                             PipelineState.WAITING_FOR_MIC,
                             System.currentTimeMillis()
@@ -258,7 +275,10 @@ class AudioCapturePipeline(
                         continue
                     }
                     if (readSamples == frameBuf.size) {
-                        trackAllZeroSilence(frameBuf, readSamples)
+                        if (trackAllZeroSilenceAndCheckHeal(frameBuf, readSamples)) {
+                            record = attemptZeroStreamSelfHeal(record, profile)
+                            continue
+                        }
                         stateMachine.processRealtimeFrame(
                             frame = frameBuf,
                             offset = 0,
@@ -351,7 +371,7 @@ class AudioCapturePipeline(
         }
     }
 
-    private fun trackAllZeroSilence(samples: ShortArray, length: Int) {
+    private fun trackAllZeroSilenceAndCheckHeal(samples: ShortArray, length: Int): Boolean {
         var nonZero = false
         for (i in 0 until length) {
             if (samples[i] != 0.toShort()) {
@@ -360,17 +380,42 @@ class AudioCapturePipeline(
             }
         }
         if (nonZero) {
-            if (consecutiveZeroSamples > 0L) {
+            if (consecutiveZeroSamples > 0L || telemetry.isSystemMicMutedSuspected) {
                 consecutiveZeroSamples = 0L
                 updateTelemetry(isSystemMicMutedSuspected = false)
             }
-        } else {
-            consecutiveZeroSamples += length
-            val thresholdSamples = stateMachine.config.profile.sampleRateHz.toLong() * ZERO_SILENCE_ALERT_SECONDS
-            if (consecutiveZeroSamples >= thresholdSamples && !silencedBySystem) {
-                updateTelemetry(isSystemMicMutedSuspected = true)
+            return false
+        }
+
+        consecutiveZeroSamples += length
+        val thresholdSamples =
+            stateMachine.config.profile.sampleRateHz.toLong() * ZERO_SILENCE_ALERT_SECONDS
+        if (consecutiveZeroSamples >= thresholdSamples && !silencedBySystem) {
+            updateTelemetry(isSystemMicMutedSuspected = true)
+            val now = System.currentTimeMillis()
+            if (now - lastZeroSelfHealMs >= ZERO_STREAM_SELF_HEAL_COOLDOWN_MS) {
+                return true
             }
         }
+        return false
+    }
+
+    private fun attemptZeroStreamSelfHeal(
+        oldRecord: AudioRecord,
+        profile: SampleRateProfile
+    ): AudioRecord? {
+        val now = System.currentTimeMillis()
+        lastZeroSelfHealMs = now
+        consecutiveZeroSamples = 0L
+        Log.w(TAG, "Sustained all-zero PCM while unsilenced; self-healing AudioRecord")
+
+        stateMachine.interruptTo(PipelineState.WAITING_FOR_MIC, now)
+        releaseAudioRecord(oldRecord)
+        val freshRecord = acquireAndStartAudioRecord(profile)
+        if (freshRecord != null && !silencedBySystem && !externalPauseRequested.get()) {
+            stateMachine.resumeToSleepGate()
+        }
+        return freshRecord
     }
 
     private fun sleepInterruptibly(durationMs: Long): Boolean {
@@ -403,9 +448,11 @@ class AudioCapturePipeline(
     }
 
     companion object {
+        private const val TAG = "AudioCapturePipeline"
         private const val HARDWARE_PROBE_INTERVAL_MS = 3_000L
         private const val CONFLICT_SETTLE_DELAY_MS = 1_500L
         private const val STOP_JOIN_TIMEOUT_MS = 1_500L
         private const val ZERO_SILENCE_ALERT_SECONDS = 10L
+        private const val ZERO_STREAM_SELF_HEAL_COOLDOWN_MS = 30_000L
     }
 }
