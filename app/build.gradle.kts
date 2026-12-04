@@ -62,6 +62,16 @@ android {
         noCompress += "onnx"
     }
 
+    packaging {
+        jniLibs {
+            excludes += setOf(
+                "lib/x86/**",
+                "lib/x86_64/**",
+                "lib/armeabi-v7a/**"
+            )
+        }
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
