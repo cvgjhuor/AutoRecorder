@@ -76,7 +76,7 @@ object AsrModelManager {
         preferredPreset: AsrModelPreset = AsrModelPreset.SENSE_VOICE_INT8
     ): AsrModelState.Ready? {
         val root = getModelsRoot(context)
-        val candidates = buildList {
+        val candidates = buildList<Pair<AsrModelPreset?, File>> {
             add(preferredPreset to getPresetDir(context, preferredPreset))
             for (preset in AsrModelPreset.entries) {
                 if (preset != preferredPreset) {
