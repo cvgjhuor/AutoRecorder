@@ -25,6 +25,10 @@ class AutoRecorderApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (getProcessName() != packageName) {
+            // Child processes (e.g. `:asr`) must not touch WorkManager, DataStore, or Room.
+            return
+        }
         NotificationHelper.ensureChannels(this)
         StorageCleanupWorker.schedule(this)
 
