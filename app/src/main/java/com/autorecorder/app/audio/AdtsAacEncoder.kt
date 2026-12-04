@@ -48,7 +48,8 @@ interface PcmSegmentSink {
  */
 class AdtsAacEncoder(
     private val profile: SampleRateProfile,
-    private val segmentFileProvider: (startTimeMs: Long) -> File
+    private val segmentFileProvider: (startTimeMs: Long) -> File,
+    private val onActiveFileChanged: (String?) -> Unit = {}
 ) : PcmSegmentSink {
 
     private var codec: MediaCodec? = null
@@ -74,6 +75,7 @@ class AdtsAacEncoder(
         val startedCodec = createAndStartAacCodec(profile)
 
         currentFile = targetFile
+        onActiveFileChanged(targetFile.absolutePath)
         outputStream = stream
         codec = startedCodec
         totalSamplesSubmitted = 0L
@@ -128,6 +130,7 @@ class AdtsAacEncoder(
         val nextFile = segmentFileProvider(splitTimeMs)
         nextFile.parentFile?.mkdirs()
         currentFile = nextFile
+        onActiveFileChanged(nextFile.absolutePath)
         outputStream = BufferedOutputStream(FileOutputStream(nextFile), STREAM_BUFFER_BYTES)
         segmentStartSampleOffset = totalSamplesSubmitted
         segmentStartTimeMs = splitTimeMs
@@ -159,6 +162,7 @@ class AdtsAacEncoder(
         }
 
         currentFile = null
+        onActiveFileChanged(null)
         return EncodedSegmentSummary(
             file = if (fileSize > 0L) targetFile else null,
             startTimeMs = segmentStartTimeMs,
@@ -174,6 +178,7 @@ class AdtsAacEncoder(
         val staleFile = currentFile
         releaseResources()
         currentFile = null
+        onActiveFileChanged(null)
         if (staleFile != null && staleFile.exists() && staleFile.length() == 0L) {
             runCatching { staleFile.delete() }
         }

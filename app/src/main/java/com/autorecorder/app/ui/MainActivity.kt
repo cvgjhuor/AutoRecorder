@@ -1,80 +1,225 @@
 package com.autorecorder.app.ui
 
 import android.Manifest
-import android.content.pm.PackageManager
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.autorecorder.app.data.db.AppDatabase
+import com.autorecorder.app.data.db.RecordingEntity
+import com.autorecorder.app.data.prefs.AppSettings
+import com.autorecorder.app.data.prefs.SettingsRepository
+import com.autorecorder.app.data.storage.ActiveRecordingTracker
+import com.autorecorder.app.service.AlwaysOnRecordService
+import com.autorecorder.app.service.ServiceStateBus
+import com.autorecorder.app.ui.settings.KeepAliveHealthStatus
+import com.autorecorder.app.ui.settings.RomKeepAliveHelper
+import com.autorecorder.app.ui.settings.SettingsScreen
+import com.autorecorder.app.ui.timeline.AudioPlayerController
+import com.autorecorder.app.ui.timeline.TimelineScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.io.File
 
-/**
- * Phase 1 entry placeholder activity for permission check and build verification.
- * Full timeline and settings UI will be implemented in Phase 3.
- */
 class MainActivity : ComponentActivity() {
 
-    private var hasRecordPermission by mutableStateOf(false)
+    private var healthState by mutableStateOf<KeepAliveHealthStatus?>(null)
 
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasRecordPermission = granted
+    private val permissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        healthState = RomKeepAliveHelper.inspectHealth(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        hasRecordPermission = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
+
+        val settingsRepo = SettingsRepository.getInstance(this)
+        val recordingDao = AppDatabase.getInstance(this).recordingDao()
+        healthState = RomKeepAliveHelper.inspectHealth(this)
 
         setContent {
+            val serviceState by ServiceStateBus.state.collectAsState()
+            val settings by settingsRepo.settingsFlow.collectAsState(initial = AppSettings())
+            val recordings by recordingDao.observeAllDesc().collectAsState(initial = emptyList())
+            val currentHealth = healthState ?: RomKeepAliveHelper.inspectHealth(this)
+
+            val playerController = remember { AudioPlayerController(this) }
+            val playbackState by playerController.playbackState.collectAsState()
+            DisposableEffect(Unit) {
+                onDispose { playerController.release() }
+            }
+
+            val scope = rememberCoroutineScope()
+            var selectedTab by remember { mutableIntStateOf(0) }
+
             MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "AutoRecorder Phase 1",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Text(
-                            text = if (hasRecordPermission) {
-                                "麦克风权限已授权（音频核心管线就绪）"
-                            } else {
-                                "请先授予麦克风权限"
-                            },
-                            modifier = Modifier.padding(top = 12.dp, bottom = 20.dp)
-                        )
-                        if (!hasRecordPermission) {
-                            Button(onClick = {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }) {
-                                Text("申请麦克风权限")
-                            }
+                Scaffold(
+                    bottomBar = {
+                        NavigationBar {
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Filled.History, contentDescription = null) },
+                                label = { Text("时间轴") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = {
+                                    healthState = RomKeepAliveHelper.inspectHealth(this@MainActivity)
+                                    selectedTab = 1
+                                },
+                                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                label = { Text("设置") }
+                            )
                         }
+                    }
+                ) { innerPadding ->
+                    if (selectedTab == 0) {
+                        TimelineScreen(
+                            serviceState = serviceState,
+                            recordings = recordings,
+                            playbackState = playbackState,
+                            hasRecordPermission = currentHealth.hasRecordAudioPermission,
+                            hasNotificationPermission = currentHealth.hasPostNotificationPermission,
+                            onRequestPermissions = ::requestRequiredPermissions,
+                            onToggleRecording = { enable ->
+                                toggleRecordingService(settingsRepo, scope, enable)
+                            },
+                            onToggleStar = { item ->
+                                scope.launch(Dispatchers.IO) {
+                                    recordingDao.setStarred(item.id, !item.isStarred)
+                                }
+                            },
+                            onPlayPause = { item ->
+                                playerController.togglePlay(
+                                    recordingId = item.id,
+                                    filePath = item.filePath,
+                                    knownDurationMs = item.durationMs
+                                )
+                            },
+                            onSeek = { posMs -> playerController.seekTo(posMs) },
+                            onCycleSpeed = { playerController.cycleSpeed() },
+                            onShare = ::shareRecordingFile,
+                            onDelete = { item ->
+                                if (item.filePath != ActiveRecordingTracker.activeFilePath) {
+                                    playerController.stopIfPlaying(item.id)
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { File(item.filePath).delete() }
+                                        recordingDao.deleteById(item.id)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.padding(innerPadding)
+                        )
+                    } else {
+                        val totalBytes = remember(recordings) {
+                            recordings.sumOf { it.fileSizeBytes }
+                        }
+                        SettingsScreen(
+                            settings = settings,
+                            usedStorageBytes = totalBytes,
+                            healthStatus = currentHealth,
+                            onRequestPermissions = ::requestRequiredPermissions,
+                            onSampleRateChanged = { profile ->
+                                scope.launch { settingsRepo.setSampleRateProfile(profile) }
+                            },
+                            onSensitivityChanged = { preset ->
+                                scope.launch { settingsRepo.setSensitivity(preset) }
+                            },
+                            onSilenceSplitChanged = { ms ->
+                                scope.launch { settingsRepo.setSilenceSplitMs(ms) }
+                            },
+                            onMaxSegmentMinutesChanged = { mins ->
+                                scope.launch { settingsRepo.setMaxSegmentMinutes(mins) }
+                            },
+                            onPauseOnSpeakerChanged = { enabled ->
+                                scope.launch { settingsRepo.setPauseOnSpeakerPlayback(enabled) }
+                            },
+                            onStorageQuotaChanged = { maxMb, maxDays ->
+                                scope.launch { settingsRepo.setStorageQuota(maxMb, maxDays) }
+                            },
+                            modifier = Modifier.padding(innerPadding)
+                        )
                     }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        healthState = RomKeepAliveHelper.inspectHealth(this)
+    }
+
+    private fun requestRequiredPermissions() {
+        val perms = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        permissionsLauncher.launch(perms.toTypedArray())
+    }
+
+    private fun toggleRecordingService(
+        settingsRepo: SettingsRepository,
+        scope: kotlinx.coroutines.CoroutineScope,
+        enable: Boolean
+    ) {
+        scope.launch {
+            settingsRepo.setRecordingEnabled(enable)
+            val intent = Intent(this@MainActivity, AlwaysOnRecordService::class.java).apply {
+                action = if (enable) {
+                    AlwaysOnRecordService.ACTION_START
+                } else {
+                    AlwaysOnRecordService.ACTION_STOP
+                }
+            }
+            if (enable) {
+                ContextCompat.startForegroundService(this@MainActivity, intent)
+            } else if (ServiceStateBus.state.value.isServiceRunning) {
+                startService(intent)
+            }
+        }
+    }
+
+    private fun shareRecordingFile(entity: RecordingEntity) {
+        val file = File(entity.filePath)
+        if (!file.exists()) return
+        val uri = FileProvider.getUriForFile(
+            this,
+            "${packageName}.fileprovider",
+            file
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "audio/aac"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(shareIntent, "导出录音片段 (${entity.fileName})"))
     }
 }

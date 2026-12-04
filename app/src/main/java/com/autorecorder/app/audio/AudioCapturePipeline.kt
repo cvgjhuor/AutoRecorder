@@ -39,6 +39,7 @@ class AudioCapturePipeline(
     private val context: Context,
     initialConfig: AudioPipelineConfig,
     segmentFileProvider: (startTimeMs: Long) -> File,
+    private val onActiveFileChanged: (String?) -> Unit = {},
     private val isLowBatteryProvider: () -> Boolean = { false },
     private val onTelemetryChanged: (CaptureTelemetry) -> Unit = {},
     private val onSegmentCompleted: (EncodedSegmentSummary) -> Unit = {}
@@ -55,7 +56,8 @@ class AudioCapturePipeline(
     )
     private val encoder = AdtsAacEncoder(
         profile = initialConfig.profile,
-        segmentFileProvider = segmentFileProvider
+        segmentFileProvider = segmentFileProvider,
+        onActiveFileChanged = onActiveFileChanged
     )
 
     private val stateMachine = VadStateMachine(

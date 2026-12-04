@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">AutoRecorder</string>
+    <string name="quick_tile_label">24h 人声监听</string>
 </resources>
