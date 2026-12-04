@@ -63,9 +63,9 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            SectionCard(title = "24 小时保活体检（Android 14 / 三星 One UI 6.1）") {
-                HealthCheckRow("麦克风录音权限 (RECORD_AUDIO)", healthStatus.hasRecordAudioPermission)
-                HealthCheckRow("常驻通知权限 (POST_NOTIFICATIONS)", healthStatus.hasPostNotificationPermission)
+            SectionCard(title = "后台运行状态体检（Android 14 / 三星 One UI 6.1）") {
+                HealthCheckRow("麦克风权限 (RECORD_AUDIO)", healthStatus.hasRecordAudioPermission)
+                HealthCheckRow("状态栏通知权限 (POST_NOTIFICATIONS)", healthStatus.hasPostNotificationPermission)
                 HealthCheckRow("忽略电池优化 / 电池不受限制", healthStatus.isIgnoringBatteryOptimizations)
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -190,12 +190,12 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "外放媒体时自动暂停录音",
+                            text = "外放媒体时自动暂停记录",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "默认关闭。关闭时外放视频声音会被一同录入，但可确保不漏录任何环境人声；戴耳机听歌始终保持录音。",
+                            text = "默认关闭。关闭时外放视频声音会被一同录入，可避免遗漏周围说话声；戴耳机听歌始终正常记录。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -210,7 +210,7 @@ fun SettingsScreen(
         }
 
         item {
-            SectionCard(title = "存储配额（双阈值先到先清，星标豁免）") {
+            SectionCard(title = "存储配额（设为不限则永久保存，收藏片段永久豁免）") {
                 val usedMb = usedStorageBytes / (1024.0 * 1024.0)
                 Text(
                     text = String.format(Locale.US, "当前已用空间：%.2f MB", usedMb),
@@ -222,7 +222,13 @@ fun SettingsScreen(
                 Text("最大空间上限", style = MaterialTheme.typography.labelLarge)
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(512 to "512MB", 1024 to "1GB", 2048 to "2GB", 5120 to "5GB").forEach { (mb, label) ->
+                    listOf(
+                        512 to "512MB",
+                        1024 to "1GB",
+                        2048 to "2GB",
+                        5120 to "5GB",
+                        AppSettings.UNLIMITED to "不限"
+                    ).forEach { (mb, label) ->
                         FilterChip(
                             selected = settings.maxStorageMb == mb,
                             onClick = { onStorageQuotaChanged(mb, settings.maxRetentionDays) },
@@ -235,11 +241,17 @@ fun SettingsScreen(
                 Text("最长保留天数", style = MaterialTheme.typography.labelLarge)
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(7, 15, 30, 90).forEach { days ->
+                    listOf(
+                        7 to "7天",
+                        15 to "15天",
+                        30 to "30天",
+                        90 to "90天",
+                        AppSettings.UNLIMITED to "不限"
+                    ).forEach { (days, label) ->
                         FilterChip(
                             selected = settings.maxRetentionDays == days,
                             onClick = { onStorageQuotaChanged(settings.maxStorageMb, days) },
-                            label = { Text("${days}天") }
+                            label = { Text(label) }
                         )
                     }
                 }

@@ -27,7 +27,7 @@ class BootReminderReceiver : BroadcastReceiver() {
             try {
                 ServiceRecoveryHelper.attemptStartOrNotify(
                     context,
-                    "手机已重启，点击此处恢复 24 小时人声监听。"
+                    "手机已重启，点击此处恢复自动语音笔记。"
                 )
             } finally {
                 pendingResult.finish()

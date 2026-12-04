@@ -30,9 +30,15 @@ class StorageCleanupWorker(
         }
 
         val settings = SettingsRepository.getInstance(applicationContext).getSnapshot()
+        if (settings.maxStorageMb <= 0 && settings.maxRetentionDays <= 0) {
+            return Result.success()
+        }
+
         val dao = AppDatabase.getInstance(applicationContext).recordingDao()
         val activePath = ActiveRecordingTracker.activeFilePath
 
+        val enforceSpaceLimit = settings.maxStorageMb > 0
+        val enforceAgeLimit = settings.maxRetentionDays > 0
         val maxBytes = settings.maxStorageMb.toLong() * 1024L * 1024L
         val maxAgeMs = settings.maxRetentionDays.toLong() * DAY_MS
         val cutoffTimeMs = System.currentTimeMillis() - maxAgeMs
@@ -41,8 +47,8 @@ class StorageCleanupWorker(
         val candidates = dao.getNonStarredAsc()
 
         for (item in candidates) {
-            val overSpace = totalBytes > maxBytes
-            val overAge = item.startTimeMs < cutoffTimeMs
+            val overSpace = enforceSpaceLimit && totalBytes > maxBytes
+            val overAge = enforceAgeLimit && item.startTimeMs < cutoffTimeMs
             if (!overSpace && !overAge) break
             if (item.filePath == activePath) continue
 

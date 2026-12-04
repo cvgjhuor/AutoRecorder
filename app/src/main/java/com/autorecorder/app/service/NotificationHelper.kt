@@ -28,10 +28,10 @@ object NotificationHelper {
 
         val statusChannel = NotificationChannel(
             CHANNEL_RECORDING_ID,
-            "24小时监听状态",
+            "语音笔记运行状态",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "后台人声监听与录制状态常驻通知（静音无震动）"
+            description = "后台自动语音记录的运行状态常驻通知（静音无震动）"
             setShowBadge(false)
         }
 
@@ -40,7 +40,7 @@ object NotificationHelper {
             "服务恢复提醒",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "手机重启或系统拦截后台录音时发出强提醒，点击一键恢复"
+            description = "手机重启或系统拦截后台服务时发出提醒，点击一键恢复"
         }
 
         manager.createNotificationChannel(statusChannel)
@@ -79,9 +79,9 @@ object NotificationHelper {
 
         val (title, body) = formatStatusText(uiState)
         val starLabel = if (uiState.isStarPendingForActiveSegment) {
-            "已标记本段星标"
+            "已标记本段收藏"
         } else {
-            "星标当前/上一片段"
+            "收藏当前/上一片段"
         }
 
         return NotificationCompat.Builder(context, CHANNEL_RECORDING_ID)
@@ -93,7 +93,7 @@ object NotificationHelper {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(0, "停止录音", stopIntent)
+            .addAction(0, "停止记录", stopIntent)
             .addAction(0, starLabel, starIntent)
             .build()
     }
@@ -121,13 +121,13 @@ object NotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_RECOVERY_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("24 小时录音等待恢复")
+            .setContentTitle("语音笔记待恢复")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(resumeIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(0, "立即恢复监听", resumeIntent)
+            .addAction(0, "立即恢复", resumeIntent)
             .build()
 
         runCatching {
@@ -153,20 +153,18 @@ object NotificationHelper {
     }
 
     private fun formatStatusText(uiState: ServiceUiState): Pair<String, String> {
-        val prefix = if (uiState.isLowBatterySurvival) "低电量保命录音中 · " else ""
+        val prefix = if (uiState.isLowBatterySurvival) "低电量省电模式 · " else ""
         return when {
             uiState.isSystemMicMutedSuspected ->
-                "系统麦克风权限被临时关闭" to "服务保持待命，打开系统麦开关后自动恢复"
+                "暂未检测到麦克风信号" to "服务待命中，恢复信号后自动继续"
             uiState.isSpeakerPaused ->
-                "外放媒体避让中" to "检测到手机扬声器播放，暂停监听"
+                "外放媒体避让中" to "检测到扬声器播放媒体，暂停记录"
             uiState.isClientSilenced || uiState.pipelineState == PipelineState.WAITING_FOR_MIC ->
-                "通话/应用抢麦避让中" to "冲突结束后约 1.5 秒自动恢复监听"
+                "通话/其他应用使用中" to "结束后约 1.5 秒自动恢复"
             uiState.pipelineState == PipelineState.L2_RECORDING ->
-                "${prefix}正在录制人声 (L2)" to "实时 ADTS 流式落盘中"
-            uiState.pipelineState == PipelineState.L1_VAD_VERIFY ->
-                "${prefix}人声精判中 (L1)" to "Silero VAD 校验中"
+                "${prefix}正在记录语音笔记 (L2)" to "实时流式保存中"
             else ->
-                "${prefix}休眠监听中 (L0)" to "超低功耗底噪门限守候中"
+                "${prefix}语音笔记待命中" to "低功耗检测中，检测到说话声自动记录"
         }
     }
 }

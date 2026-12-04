@@ -36,7 +36,7 @@ object ServiceRecoveryHelper {
             if (!hasMic) {
                 NotificationHelper.showRecoveryNotification(
                     appContext,
-                    "麦克风权限已被系统收回，点击此处重新授权并恢复监听。"
+                    "麦克风权限已被系统收回，点击此处重新授权并恢复语音笔记。"
                 )
                 return@withLock
             }
@@ -65,7 +65,7 @@ class KeepAliveWatchdogWorker(
     override suspend fun doWork(): Result {
         ServiceRecoveryHelper.attemptStartOrNotify(
             applicationContext,
-            "后台监听服务被系统暂停，点击此处 1 秒恢复 24 小时监听。"
+            "后台语音笔记服务已被系统暂停，点击此处 1 秒恢复。"
         )
         return Result.success()
     }

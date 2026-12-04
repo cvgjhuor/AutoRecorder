@@ -220,6 +220,6 @@ class MainActivity : ComponentActivity() {
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(Intent.createChooser(shareIntent, "导出录音片段 (${entity.fileName})"))
+        startActivity(Intent.createChooser(shareIntent, "导出语音笔记 (${entity.fileName})"))
     }
 }

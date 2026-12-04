@@ -113,7 +113,7 @@ class AlwaysOnRecordService : Service() {
             ACTION_STOP -> {
                 serviceScope.launch {
                     settingsRepo.setRecordingEnabled(false)
-                    stopPipelineAndSelf("已手动停止监听")
+                    stopPipelineAndSelf("已手动停止自动记录")
                 }
                 return START_NOT_STICKY
             }
@@ -124,7 +124,7 @@ class AlwaysOnRecordService : Service() {
         }
 
         if (!hasRecordPermission()) {
-            ServiceStateBus.resetStopped("缺少麦克风权限，无法启动录音")
+            ServiceStateBus.resetStopped("缺少麦克风权限，无法启动记录")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -150,10 +150,10 @@ class AlwaysOnRecordService : Service() {
                 fgType
             )
         } catch (_: Throwable) {
-            ServiceStateBus.resetStopped("Android 14 拦截后台启动，请从桌面或通知恢复")
+            ServiceStateBus.resetStopped("Android 14 限制后台启动，请从桌面或通知恢复")
             NotificationHelper.showRecoveryNotification(
                 this,
-                "系统要求前台可见上下文才能开启麦克风监听，点此立即恢复。"
+                "系统要求前台上下文才能启动语音笔记服务，点此立即恢复。"
             )
             stopSelf()
             return START_NOT_STICKY
@@ -204,7 +204,7 @@ class AlwaysOnRecordService : Service() {
         settingsJob = serviceScope.launch {
             settingsRepo.settingsFlow.collectLatest { settings ->
                 if (!settings.isRecordingEnabled && pipeline != null) {
-                    stopPipelineAndSelf("监听已关闭")
+                    stopPipelineAndSelf("自动记录已关闭")
                     return@collectLatest
                 }
                 applySettingsToPipeline(settings)
@@ -277,16 +277,33 @@ class AlwaysOnRecordService : Service() {
             )
         }
 
-        if (prev.pipelineState != state ||
-            prev.isClientSilenced != isClientSilenced ||
-            prev.isSystemMicMutedSuspected != isSystemMicMutedSuspected
-        ) {
+        if (shouldRefreshNotification(prev, ServiceStateBus.state.value)) {
             NotificationHelper.updateRecordingNotificationIfPermitted(
                 this,
                 ServiceStateBus.state.value
             )
             requestTileRefresh()
         }
+    }
+
+    /**
+     * Avoid spamming One UI notification pipeline on frequent L0 <-> L1 micro-transitions.
+     */
+    private fun shouldRefreshNotification(prev: ServiceUiState, next: ServiceUiState): Boolean {
+        val prevBucket = notificationStateBucket(prev)
+        val nextBucket = notificationStateBucket(next)
+        return prevBucket != nextBucket ||
+            prev.isClientSilenced != next.isClientSilenced ||
+            prev.isSystemMicMutedSuspected != next.isSystemMicMutedSuspected ||
+            prev.isLowBatterySurvival != next.isLowBatterySurvival
+    }
+
+    private fun notificationStateBucket(ui: ServiceUiState): Int = when (ui.pipelineState) {
+        PipelineState.L0_SLEEP_GATE,
+        PipelineState.L1_VAD_VERIFY -> 0
+        PipelineState.L2_RECORDING -> 1
+        PipelineState.WAITING_FOR_MIC -> 2
+        PipelineState.STOPPED -> 3
     }
 
     private fun persistCompletedSegment(summary: EncodedSegmentSummary) {
@@ -324,7 +341,7 @@ class AlwaysOnRecordService : Service() {
             ServiceStateBus.update {
                 it.copy(
                     isStarPendingForActiveSegment = true,
-                    statusNote = "当前录音片段结束后将自动星标"
+                    statusNote = "当前片段保存结束后将自动收藏"
                 )
             }
             NotificationHelper.updateRecordingNotificationIfPermitted(this, ServiceStateBus.state.value)
@@ -335,7 +352,7 @@ class AlwaysOnRecordService : Service() {
                 if (latest != null) {
                     dao.setStarred(latest.id, true)
                     ServiceStateBus.update {
-                        it.copy(statusNote = "已星标最近一段录音 (${latest.fileName})")
+                        it.copy(statusNote = "已收藏最近一段笔记 (${latest.fileName})")
                     }
                 }
             }

@@ -203,6 +203,10 @@ class AudioCapturePipeline(
 
                     // Branch A: isClientSilenced == true (or external pause) -> keep handle open,
                     // drain 512ms low-frequency reads so system callback can cleanly recover to false.
+                    consecutiveZeroSamples = 0L
+                    if (telemetry.isSystemMicMutedSuspected) {
+                        updateTelemetry(isSystemMicMutedSuspected = false)
+                    }
                     val readResult = record.read(batchBuf, 0, batchBuf.size, AudioRecord.READ_BLOCKING)
                     if (readResult < 0) {
                         releaseAudioRecord(record)
@@ -402,6 +406,6 @@ class AudioCapturePipeline(
         private const val HARDWARE_PROBE_INTERVAL_MS = 3_000L
         private const val CONFLICT_SETTLE_DELAY_MS = 1_500L
         private const val STOP_JOIN_TIMEOUT_MS = 1_500L
-        private const val ZERO_SILENCE_ALERT_SECONDS = 3L
+        private const val ZERO_SILENCE_ALERT_SECONDS = 10L
     }
 }

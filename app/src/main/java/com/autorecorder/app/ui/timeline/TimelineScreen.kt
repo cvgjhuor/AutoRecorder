@@ -116,12 +116,12 @@ fun TimelineScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "暂无人声录音片段",
+                            text = "暂无语音笔记片段",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "开启 24 小时监听后，检测到人声会自动触发保存，说话结束静音后自动落盘并显示在此处。",
+                            text = "开启自动记录后，检测到说话声会自动保存，说完停顿片刻自动归档并显示在此处。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -189,7 +189,7 @@ private fun MasterControlCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "24 小时智能人声守护",
+                    text = "智能语音笔记",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -213,7 +213,7 @@ private fun MasterControlCard(
             if (isRunning) {
                 if (serviceState.isLowBatterySurvival) {
                     Text(
-                        text = "低电量保命录音中（电量 < 15%，已暂停实时波形省电）",
+                        text = "低电量省电记录中（电量 < 15%，已暂停实时波形）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary
                     )
@@ -250,9 +250,9 @@ private fun MasterControlCard(
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
                             text = if (!hasRecordPermission) {
-                                "缺少麦克风录音权限，无法开启后台监听"
+                                "缺少麦克风权限，无法开启自动记录"
                             } else {
-                                "建议开启通知权限，用于展示常驻监听状态与重启恢复提醒"
+                                "建议开启通知权限，用于展示当前记录状态与恢复提醒"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
@@ -288,7 +288,7 @@ private fun MasterControlCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (isRunning) "停止 24 小时监听" else "开启 24 小时智能监听")
+                Text(if (isRunning) "停止自动记录" else "开启自动语音笔记")
             }
 
             if (!serviceState.statusNote.isNullOrBlank()) {
@@ -438,17 +438,17 @@ private fun resolveBadge(state: ServiceUiState): Pair<String, Color> {
         !state.isServiceRunning || state.pipelineState == PipelineState.STOPPED ->
             "已停止" to Color(0xFF757575)
         state.isSystemMicMutedSuspected ->
-            "系统麦被禁用" to Color(0xFFD32F2F)
+            "暂未检测到麦克风信号" to Color(0xFFD32F2F)
         state.isSpeakerPaused ->
             "外放避让中" to Color(0xFFF57C00)
         state.isClientSilenced || state.pipelineState == PipelineState.WAITING_FOR_MIC ->
-            "通话/冲突避让中" to Color(0xFFF57C00)
+            "通话/其他应用使用中" to Color(0xFFF57C00)
         state.pipelineState == PipelineState.L2_RECORDING ->
-            "人声录制中 (L2)" to Color(0xFFD32F2F)
+            "正在记录 (L2)" to Color(0xFFD32F2F)
         state.pipelineState == PipelineState.L1_VAD_VERIFY ->
-            "人声检测中 (L1)" to Color(0xFF1976D2)
+            "语音识别中 (L1)" to Color(0xFF1976D2)
         else ->
-            "休眠监听中 (L0)" to Color(0xFF2E7D32)
+            "待命检测中 (L0)" to Color(0xFF2E7D32)
     }
 }
 

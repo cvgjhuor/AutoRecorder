@@ -27,9 +27,12 @@ data class AppSettings(
     val silenceSplitMs: Int = 4_000,
     val maxSegmentMinutes: Int = 10,
     val pauseOnSpeakerPlayback: Boolean = false,
-    val maxStorageMb: Int = 2048,
-    val maxRetentionDays: Int = 30
+    val maxStorageMb: Int = 2048,      // 0 = unlimited
+    val maxRetentionDays: Int = 30     // 0 = unlimited
 ) {
+    companion object {
+        const val UNLIMITED = 0
+    }
     fun toPipelineConfig(): AudioPipelineConfig = AudioPipelineConfig(
         profile = sampleRateProfile,
         sensitivity = sensitivity,
@@ -52,8 +55,8 @@ class SettingsRepository private constructor(private val appContext: Context) {
             silenceSplitMs = (prefs[KEY_SILENCE_SPLIT_MS] ?: 4_000).coerceIn(2_000, 10_000),
             maxSegmentMinutes = (prefs[KEY_MAX_SEGMENT_MINUTES] ?: 10).coerceIn(5, 30),
             pauseOnSpeakerPlayback = prefs[KEY_PAUSE_ON_SPEAKER] ?: false,
-            maxStorageMb = prefs[KEY_MAX_STORAGE_MB] ?: 2048,
-            maxRetentionDays = prefs[KEY_MAX_RETENTION_DAYS] ?: 30
+            maxStorageMb = (prefs[KEY_MAX_STORAGE_MB] ?: 2048).coerceAtLeast(0),
+            maxRetentionDays = (prefs[KEY_MAX_RETENTION_DAYS] ?: 30).coerceAtLeast(0)
         )
     }
 
@@ -97,8 +100,8 @@ class SettingsRepository private constructor(private val appContext: Context) {
 
     suspend fun setStorageQuota(maxStorageMb: Int, maxRetentionDays: Int) {
         appContext.settingsDataStore.edit { prefs ->
-            prefs[KEY_MAX_STORAGE_MB] = maxStorageMb
-            prefs[KEY_MAX_RETENTION_DAYS] = maxRetentionDays
+            prefs[KEY_MAX_STORAGE_MB] = maxStorageMb.coerceAtLeast(0)
+            prefs[KEY_MAX_RETENTION_DAYS] = maxRetentionDays.coerceAtLeast(0)
         }
     }
 

@@ -54,4 +54,11 @@ class RecordingFileManagerAndSettingsTest {
         assertEquals(2_000, cfg.silenceSplitMs)
         assertEquals(30 * 60_000L, cfg.maxSegmentMs)
     }
+
+    @Test
+    fun `unlimited storage and retention zero values are preserved`() {
+        val unlimited = AppSettings(maxStorageMb = 0, maxRetentionDays = 0)
+        assertEquals(AppSettings.UNLIMITED, unlimited.maxStorageMb)
+        assertEquals(AppSettings.UNLIMITED, unlimited.maxRetentionDays)
+    }
 }

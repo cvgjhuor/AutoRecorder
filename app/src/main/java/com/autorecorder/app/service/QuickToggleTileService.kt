@@ -64,9 +64,9 @@ class QuickToggleTileService : TileService() {
             tile.subtitle = when {
                 !uiState.isServiceRunning -> "已停止"
                 uiState.isClientSilenced -> "避让中"
-                uiState.pipelineState == PipelineState.L2_RECORDING -> "录制中 (L2)"
-                uiState.pipelineState == PipelineState.L1_VAD_VERIFY -> "检测中 (L1)"
-                else -> "监听中 (L0)"
+                uiState.pipelineState == PipelineState.L2_RECORDING -> "记录中 (L2)"
+                uiState.pipelineState == PipelineState.L1_VAD_VERIFY -> "识别中 (L1)"
+                else -> "待命中 (L0)"
             }
         }
         tile.updateTile()

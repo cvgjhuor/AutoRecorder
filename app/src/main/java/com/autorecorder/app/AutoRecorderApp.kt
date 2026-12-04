@@ -31,7 +31,7 @@ class AutoRecorderApp : Application() {
                 KeepAliveWatchdogWorker.schedule(this@AutoRecorderApp)
                 ServiceRecoveryHelper.attemptStartOrNotify(
                     this@AutoRecorderApp,
-                    "应用重启后监听尚未运行，点击此处恢复 24 小时人声监听。"
+                    "应用重启后服务尚未运行，点击此处恢复自动语音笔记。"
                 )
             }
         }
